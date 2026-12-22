@@ -2,6 +2,7 @@
 
 #include <cplotplot/error.hpp>
 
+#include "sfnt.hpp"
 #include "writer_common.hpp"
 
 #include <algorithm>
@@ -14,59 +15,12 @@ namespace cplotplot {
 
 namespace {
 
-/// Bounds-checked big-endian reader over a byte span. Every read checks
-/// offset + size <= size() with overflow-safe arithmetic.
-class Reader {
-public:
-    explicit Reader(std::span<const std::uint8_t> b) noexcept : b_(b) {}
-
-    [[nodiscard]] std::size_t size() const noexcept { return b_.size(); }
-
-    [[nodiscard]] bool has(std::size_t off, std::size_t n) const noexcept {
-        return off <= b_.size() && n <= b_.size() - off;
-    }
-
-    [[nodiscard]] std::optional<std::uint16_t> u16(std::size_t off) const {
-        if (!has(off, 2)) return std::nullopt;
-        return static_cast<std::uint16_t>((b_[off] << 8) | b_[off + 1]);
-    }
-
-    [[nodiscard]] std::optional<std::int16_t> i16(std::size_t off) const {
-        const auto v = u16(off);
-        if (!v) return std::nullopt;
-        return static_cast<std::int16_t>(*v);
-    }
-
-    [[nodiscard]] std::optional<std::uint32_t> u32(std::size_t off) const {
-        if (!has(off, 4)) return std::nullopt;
-        return (std::uint32_t{b_[off]} << 24) |
-               (std::uint32_t{b_[off + 1]} << 16) |
-               (std::uint32_t{b_[off + 2]} << 8) | std::uint32_t{b_[off + 3]};
-    }
-
-    [[nodiscard]] std::uint8_t byte(std::size_t off) const noexcept {
-        return b_[off];  // callers check has() first
-    }
-
-private:
-    std::span<const std::uint8_t> b_;
-};
-
-/// A table's position in the file.
-struct Table {
-    std::size_t offset{0};
-    std::size_t length{0};
-};
+using detail::SfntReader;
+using detail::SfntTable;
+using detail::tag;
 
 Unexpected<Error> font_error(const std::string& what) {
     return unexpected(Error{code::kFontInvalid, "TrueType font: " + what});
-}
-
-constexpr std::uint32_t tag(const char (&t)[5]) noexcept {
-    return (std::uint32_t{static_cast<unsigned char>(t[0])} << 24) |
-           (std::uint32_t{static_cast<unsigned char>(t[1])} << 16) |
-           (std::uint32_t{static_cast<unsigned char>(t[2])} << 8) |
-           std::uint32_t{static_cast<unsigned char>(t[3])};
 }
 
 }  // namespace
@@ -92,9 +46,9 @@ public:
     }
 
 private:
-    Reader r_;
-    std::optional<Table> head_, hhea_, maxp_, hmtx_, cmap_, os2_, post_,
-        name_, loca_, glyf_;
+    SfntReader r_;
+    std::optional<SfntTable> head_, hhea_, maxp_, hmtx_, cmap_, os2_,
+        post_, name_, loca_, glyf_;
     std::int16_t loc_format_{0};  ///< head.indexToLocFormat
     bool cap_found_{false};       ///< OS/2 gave the capital height
 
@@ -114,7 +68,7 @@ private:
             if (!r_.has(*off, *len)) {
                 return font_error("table outside the file");
             }
-            const Table tb{*off, *len};
+            const SfntTable tb{*off, *len};
             switch (*t) {
             case tag("head"): head_ = tb; break;
             case tag("hhea"): hhea_ = tb; break;

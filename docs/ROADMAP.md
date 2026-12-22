@@ -24,8 +24,9 @@ Figure and Axes, layout, themes, line and scatter, SVG and PNG.
   one point, no data.
 
 ## 2. Akymon's figures
-PDF with colour, images, compression and font subsets; `imshow` with a colour
-bar; subplots and gridspec; full legends; equal aspect and shared axes.
+PDF with colour, images, compression and font subsets (subsets are done);
+`imshow` with a colour bar; subplots and gridspec; full legends; equal
+aspect and shared axes.
 
 **Done when** three Akymon exports are reproduced side by side with today's
 matplotlib version and the owner prefers or accepts the new ones: a spot

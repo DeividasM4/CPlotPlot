@@ -4,13 +4,13 @@
 #include <cplotplot/error.hpp>
 #include <cplotplot/font.hpp>
 
+#include "font_subset.hpp"
 #include "writer_common.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -265,7 +265,9 @@ std::string glyph_space(double units, const FontMetrics& f) {
 }
 
 /// The `W` array: runs of consecutive glyph ids share one bracket.
+/// @p used has subset ids, @p glyphs their ids in the full font.
 std::string widths(const std::map<std::uint16_t, char32_t>& used,
+                   const std::vector<std::uint16_t>& glyphs,
                    const FontMetrics& f) {
     std::string s = "[";
     bool open = false;      // a run is open
@@ -279,7 +281,7 @@ std::string widths(const std::map<std::uint16_t, char32_t>& used,
         } else {
             s += " ";
         }
-        s += glyph_space(f.advance(g), f);
+        s += glyph_space(f.advance(glyphs[g]), f);
         next = std::uint32_t{g} + 1u;
     }
     if (open) s += "]";
@@ -299,7 +301,8 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
     // Content streams first: they find the glyphs the font objects list.
     std::vector<std::string> contents;
     std::vector<bool> page_has_text;
-    std::map<std::uint16_t, char32_t> used;  // glyph -> smallest code point
+    detail::GlyphSubset subset;
+    std::map<std::uint16_t, char32_t> used;  // subset id -> smallest char
     for (const Sheet& sheet : sheets) {
         if (Expected<void> ok = detail::check_sheet(sheet); !ok) {
             return unexpected(ok.error());
@@ -316,6 +319,7 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
                 detail::place_text(std::get<TextItem>(item), font);
             if (!t) return unexpected(std::move(t).error());
             for (std::size_t i = 0; i < t->glyphs.size(); ++i) {
+                t->glyphs[i] = subset.add(t->glyphs[i]);
                 auto [it, fresh] = used.emplace(t->glyphs[i], t->chars[i]);
                 if (!fresh && t->chars[i] < it->second) {
                     it->second = t->chars[i];
@@ -363,9 +367,13 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
                     std::to_string(sheets.size()) + " >>");
     pdf.dict(3, info_dict);
     if (has_font) {
-        const std::string base = pdf_name(font.postscript_name().empty()
-                                              ? "DejaVuSans"
-                                              : font.postscript_name());
+        const Expected<std::string> ttf =
+            detail::subset_truetype(dejavu_sans_ttf(), subset.glyphs());
+        if (!ttf) return unexpected(ttf.error());
+        const std::string base = pdf_name(
+            detail::subset_tag(*ttf) + "+" +
+            (font.postscript_name().empty() ? "DejaVuSans"
+                                            : font.postscript_name()));
         pdf.dict(4, "<< /Type /Font /Subtype /Type0 /BaseFont " + base +
                         " /Encoding /Identity-H /DescendantFonts [5 0 R] "
                         "/ToUnicode 7 0 R >>");
@@ -374,7 +382,7 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
                         " /CIDSystemInfo << /Registry (Adobe) /Ordering "
                         "(Identity) /Supplement 0 >> /FontDescriptor 6 0 R "
                         "/CIDToGIDMap /Identity /W " +
-                        widths(used, font) + " >>");
+                        widths(used, subset.glyphs(), font) + " >>");
         const auto& b = font.bbox();
         // Flags 4: symbolic (glyphs outside the standard Latin set).
         // StemV is required but not stored in TrueType: 80 is the usual
@@ -390,10 +398,7 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
                         " /CapHeight " + glyph_space(font.cap_height(), font) +
                         " /StemV 80 /FontFile2 8 0 R >>");
         pdf.stream(7, to_unicode_cmap(used));
-        const std::span<const std::uint8_t> ttf = dejavu_sans_ttf();
-        const std::string_view bytes(
-            reinterpret_cast<const char*>(ttf.data()), ttf.size());
-        pdf.stream(8, bytes, "/Length1 " + std::to_string(ttf.size()));
+        pdf.stream(8, *ttf, "/Length1 " + std::to_string(ttf->size()));
     }
     for (std::size_t i = 0; i < sheets.size(); ++i) {
         const std::size_t page = first_page + 2 * i;
