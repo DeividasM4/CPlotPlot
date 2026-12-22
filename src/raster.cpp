@@ -589,7 +589,8 @@ class Renderer {
 public:
     Renderer(const Sheet& sheet, double dpi, int width, int height)
         : canvas_(width, height), scale_(dpi / 25.4),
-          top_(sheet.height_mm) {}
+          right_(sheet.width_mm), top_(sheet.height_mm), width_(width),
+          height_(height) {}
 
     Expected<void> add(const Item& item) {
         if (const auto* p = std::get_if<PathItem>(&item)) {
@@ -617,13 +618,19 @@ public:
 
 private:
     Canvas canvas_;
-    double scale_;
-    double top_;
+    double scale_;            ///< Pixels per mm.
+    double right_, top_;      ///< Page size [mm].
+    double width_, height_;   ///< Image size [pixels].
     std::map<std::pair<FontWeight, std::uint16_t>,
              std::vector<detail::GlyphContour>> glyphs_;
 
+    /// What reaches the edge of the page reaches the edge of the image,
+    /// also when the page is no whole number of pixels large.
     Point px(Point mm) const {
-        return {mm.x * scale_, (top_ - mm.y) * scale_};
+        Point p{mm.x * scale_, (top_ - mm.y) * scale_};
+        if (mm.x >= right_) p.x = std::max(p.x, width_);
+        if (mm.y <= 0.0) p.y = std::max(p.y, height_);
+        return p;
     }
 
     void clip(const std::optional<Rect>& r) {

@@ -62,6 +62,15 @@ void Axes::scatter(std::span<const double> x, std::span<const double> y,
                              o.marker, o.marker_size_pt, o.opacity, false});
 }
 
+void Axes::imshow(std::span<const double> values, int rows, int columns,
+                  const ImageOptions& options) {
+    data_->images.push_back({copy(values), rows, columns, options});
+}
+
+void Axes::colorbar(const ColorbarOptions& options) {
+    data_->colorbar = options;
+}
+
 void Axes::set_xlim(double first, double last) {
     data_->x.limits.emplace(first, last);
 }

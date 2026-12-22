@@ -50,6 +50,15 @@ std::vector<TextItem> texts(const Sheet& s, const std::string& tag = "") {
     return out;
 }
 
+std::vector<ImageItem> images(const Sheet& s, const std::string& tag) {
+    std::vector<ImageItem> out;
+    for (const Item& i : s.items) {
+        const auto* m = std::get_if<ImageItem>(&i);
+        if (m && m->tag == tag) out.push_back(*m);
+    }
+    return out;
+}
+
 std::vector<MarkerItem> markers(const Sheet& s, const std::string& tag) {
     std::vector<MarkerItem> out;
     for (const Item& i : s.items) {
@@ -561,4 +570,275 @@ TEST_CASE("figure: SVG and PNG agree within 0.1 mm") {
         CHECK(std::abs(centre(b.x + 0.5 * b.width, true) - b.x -
                        0.5 * b.width) < 0.02);
     }
+}
+
+namespace {
+
+/// The rectangle of a closed path of four corners.
+Rect rect_of(const PathItem& p) {
+    REQUIRE(p.segments.size() >= 2);
+    const Point a = p.start, b = p.segments[1].to;
+    return {std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x),
+            std::abs(b.y - a.y)};
+}
+
+void check_rect(const Rect& a, const Rect& b, double tolerance = 1e-9) {
+    CHECK(std::abs(a.x - b.x) <= tolerance);
+    CHECK(std::abs(a.y - b.y) <= tolerance);
+    CHECK(std::abs(a.width - b.width) <= tolerance);
+    CHECK(std::abs(a.height - b.height) <= tolerance);
+}
+
+/// Data 0 to 5 in two rows of three; colours as sample() gives them.
+const Values kSix{0, 1, 2, 3, 4, 5};
+Color six(int v) { return sample(Colormap::Viridis, v / 5.0); }
+
+}  // namespace
+
+TEST_CASE("imshow: first row on top, square pixels, no grid, no margin") {
+    Figure f({.width_mm = 80, .height_mm = 80});
+    f.subplot(1, 1, 0).imshow(kSix, 2, 3);
+    const Sheet s = sheet(f);
+    const auto im = images(s, "image");
+    REQUIRE(im.size() == 1);
+    CHECK(im[0].pixels.width == 3);
+    CHECK(im[0].pixels.height == 2);
+    CHECK(im[0].pixels.at(0, 0) == six(0));
+    CHECK(im[0].pixels.at(2, 0) == six(2));
+    CHECK(im[0].pixels.at(0, 1) == six(3));
+    const Rect frame = rect_of(paths(s, "frame").at(0));
+    check_rect(im[0].box, frame);
+    CHECK(frame.width / 3 == doctest::Approx(frame.height / 2));
+    CHECK(paths(s, "grid-x").empty());
+    // Pixel centres are whole numbers, y counts down from the top.
+    const auto y = texts(s, "number-y");
+    REQUIRE(y.size() == 2);  // no tick between two rows
+    for (const TextItem& t : y) {
+        const double row = std::strtod(t.text.c_str(), nullptr);
+        CHECK(t.at.y == doctest::Approx(frame.y + frame.height *
+                                                      (1.5 - row) / 2));
+    }
+}
+
+TEST_CASE("imshow: origin, extent and turned axes") {
+    auto pixels = [](const ImageOptions& o, auto&& change) {
+        Figure f({.width_mm = 80, .height_mm = 80});
+        Axes& ax = f.subplot(1, 1, 0);
+        ax.imshow(kSix, 2, 3, o);
+        change(ax);
+        return images(sheet(f), "image").at(0).pixels;
+    };
+    auto nothing = [](Axes&) {};
+    // First row at the bottom, with and without an extent.
+    for (const auto& e : {std::optional<Extent>{},
+                          std::optional<Extent>{Extent{0, 30, -4, 4}}}) {
+        const Image im = pixels({.extent = e, .origin = Origin::Lower},
+                                nothing);
+        CHECK(im.at(0, 1) == six(0));
+        CHECK(im.at(0, 0) == six(3));
+    }
+    // With an extent the first row is at `top`, and y runs up.
+    CHECK(pixels({.extent = Extent{0, 3, 0, 2}}, nothing).at(0, 0) == six(0));
+    // Turned limits turn the image.
+    const Image x = pixels({}, [](Axes& a) { a.set_xlim(2.5, -0.5); });
+    CHECK(x.at(0, 0) == six(2));
+    CHECK(x.at(2, 1) == six(3));
+    const Image y = pixels({}, [](Axes& a) { a.set_ylim(-0.5, 1.5); });
+    CHECK(y.at(0, 0) == six(3));
+    // An extent that runs from right to left turns the axis.
+    Figure f({.width_mm = 80, .height_mm = 80});
+    f.subplot(1, 1, 0).imshow(kSix, 2, 3, {.extent = Extent{3, 0, 0, 2}});
+    const Sheet s = sheet(f);
+    CHECK(images(s, "image").at(0).pixels.at(0, 0) == six(0));
+    const auto n = texts(s, "number-x");
+    REQUIRE(n.size() >= 2);
+    CHECK(n.front().at.x > n.back().at.x);  // 0 is at the right
+}
+
+TEST_CASE("imshow: only the visible pixels are kept") {
+    Values v;
+    for (int i = 0; i < 100; ++i) v.push_back(i);
+    Figure f({.width_mm = 80, .height_mm = 80});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.imshow(v, 10, 10, {.origin = Origin::Lower});
+    ax.set_xlim(2.25, 4.75);  // part of 2, 3, 4 and part of 5
+    ax.set_ylim(6.5, 8.5);    // exactly 7 and 8
+    const Sheet s = sheet(f);
+    const ImageItem im = images(s, "image").at(0);
+    CHECK(im.pixels.width == 4);
+    CHECK(im.pixels.height == 2);
+    // The colours still come from all values.
+    CHECK(im.pixels.at(0, 1) == sample(Colormap::Viridis, 72 / 99.0));
+    CHECK(im.pixels.at(3, 0) == sample(Colormap::Viridis, 85 / 99.0));
+    const Rect b = rect_of(paths(s, "frame").at(0));
+    const double unit = b.width / 2.5;
+    check_rect(im.box, {b.x - 0.75 * unit, b.y, 4 * unit, 2 * unit});
+    REQUIRE(im.clip.has_value());
+    check_rect(*im.clip, b);
+    ax.set_xlim(20, 30);
+    CHECK(images(sheet(f), "image").empty());
+}
+
+TEST_CASE("imshow: lines on top, limits, grid and aspect on request") {
+    Figure f({.width_mm = 100, .height_mm = 60});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.imshow(kSix, 2, 3, {.extent = Extent{0, 30, 0, 20}, .opacity = 0.4});
+    ax.plot(Values{0, 30}, Values{5, 15});
+    ax.set_aspect(Aspect::Auto);
+    ax.grid(true);
+    Sheet s = sheet(f);
+    CHECK(images(s, "image").at(0).pixels.at(1, 1).a == 102);
+    check_rect(images(s, "image").at(0).box,
+               rect_of(paths(s, "frame").at(0)));
+    CHECK_FALSE(paths(s, "grid-x").empty());
+    // The image, then the grid, then the line.
+    std::string order;
+    for (const Item& i : s.items) {
+        if (std::holds_alternative<ImageItem>(i)) order += 'i';
+        const auto* p = std::get_if<PathItem>(&i);
+        if (p && p->tag == "grid-y" && order.back() != 'g') order += 'g';
+        if (p && p->tag == "line") order += 'l';
+    }
+    CHECK(order == "igl");
+    // A point beyond the image moves that edge only: 5 % of 0 .. 40.
+    ax.scatter(Values{40}, Values{10});
+    s = sheet(f);
+    const Rect box = images(s, "image").at(0).box;
+    const Rect frame = rect_of(paths(s, "frame").at(0));
+    CHECK(box.x == doctest::Approx(frame.x));
+    CHECK(box.width == doctest::Approx(frame.width * 30 / 42));
+    CHECK(box.height == doctest::Approx(frame.height));
+}
+
+TEST_CASE("colorbar: place, ticks and labels") {
+    const Theme th = themes::light();
+    Figure f({.width_mm = 110, .height_mm = 90});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.imshow(Values{0, 5, 10, 2}, 2, 2);
+    ax.colorbar({.label = "Height (nm)"});
+    ax.set_aspect(Aspect::Auto);  // the panel fills the page
+    const Sheet s = sheet(f);
+    const Rect panel = rect_of(paths(s, "frame").at(0));
+    const ImageItem bar = images(s, "colorbar").at(0);
+    check_rect(bar.box, {panel.x + panel.width + th.colorbar_gap_pt * kPt,
+                         panel.y, th.colorbar_width_pt * kPt, panel.height});
+    check_rect(rect_of(paths(s, "bar-frame").at(0)), bar.box);
+    // The highest value is on top.
+    CHECK(bar.pixels.at(0, 0) == sample(Colormap::Viridis, 1.0));
+    CHECK(bar.pixels.at(0, bar.pixels.height - 1) ==
+          sample(Colormap::Viridis, 0.0));
+    const auto n = texts(s, "bar-number");
+    REQUIRE(n.size() >= 3);
+    CHECK(n.front().text == "0");
+    CHECK(n.back().text == "10");
+    double widest = 0.0;
+    for (const TextItem& t : n) {
+        const double v = std::strtod(t.text.c_str(), nullptr);
+        CHECK(t.at.y == doctest::Approx(bar.box.y + bar.box.height * v / 10));
+        widest = std::max(widest, *text_width_mm(t.text, t.size_mm));
+    }
+    // The label stands right of the widest number and on the page.
+    const TextItem label = texts(s, "bar-label").at(0);
+    CHECK(label.angle_deg == 90.0);
+    const double cap = label.size_mm * 1493 / 2048;
+    CHECK(label.at.x - cap ==
+          doctest::Approx(n[0].at.x + widest + th.label_pad_pt * kPt));
+    CHECK(label.at.x + 0.236 * label.size_mm ==
+          doctest::Approx(110 - th.edge_pad_pt * kPt -
+                          0.5 * th.frame_width_pt * kPt));
+}
+
+TEST_CASE("colorbar: ticks follow the scaling") {
+    auto numbers = [](const Values& v, const ImageOptions& o,
+                      const ColorbarOptions& c = {}) {
+        Figure f({.width_mm = 110, .height_mm = 90});
+        Axes& ax = f.subplot(1, 1, 0);
+        ax.imshow(v, 1, static_cast<int>(v.size()), o);
+        ax.set_aspect(Aspect::Auto);
+        ax.colorbar(c);
+        const Sheet s = sheet(f);
+        const Rect b = images(s, "colorbar").at(0).box;
+        std::vector<std::pair<std::string, double>> out;
+        for (const TextItem& t : texts(s, "bar-number")) {
+            out.emplace_back(t.text, (t.at.y - b.y) / b.height);
+        }
+        return out;
+    };
+    auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+    for (const auto& [text, at] :
+         numbers({1, 1000}, {.scale = {.scaling = Scaling::Log}})) {
+        if (text == "10⁰") CHECK(near(at, 0.0));
+        if (text == "10²") CHECK(near(at, 2.0 / 3.0));
+        CHECK(text.starts_with("10"));
+    }
+    // Square root: 0.25 of the way up is a sixteenth of the value.
+    const auto root = numbers({0, 16}, {.scale = {.scaling = Scaling::Power}},
+                              {.ticks = Values{0, 1, 4, 16, 99}});
+    REQUIRE(root.size() == 4);  // 99 is outside
+    CHECK(near(root[1].second, 0.25));
+    CHECK(near(root[2].second, 0.5));
+    CHECK(near(root[3].second, 1.0));
+    // Signed data: zero in the middle.
+    bool zero = false;
+    for (const auto& [text, at] :
+         numbers({-3, 1}, {.cmap = Colormap::Balance})) {
+        if (text != "0") continue;
+        zero = true;
+        CHECK(near(at, 0.5));
+    }
+    CHECK(zero);
+    // Phase: a full turn, both ends labelled.
+    const auto phase = numbers({0, 1}, {.cmap = Colormap::RomaO});
+    REQUIRE(phase.size() == 5);
+    CHECK(phase.front() == std::pair<std::string, double>{"−π", 0.0});
+    CHECK(phase.back().first == "π");
+    CHECK(near(phase.back().second, 1.0));
+    // Own texts.
+    const auto own = numbers({0, 1}, {}, {.ticks = Values{0, 1},
+                                          .tick_labels = {"low", "high"}});
+    REQUIRE(own.size() == 2);
+    CHECK(own[1].first == "high");
+    // A lowest value just above zero does not cost the zero.
+    CHECK(numbers({1e-6, 1}, {}).front().first == "0.0");
+    // Equal values and none at all still give a bar.
+    const auto equal = numbers({4, 4}, {}, {.ticks = Values{4}});
+    REQUIRE(equal.size() == 1);
+    CHECK(near(equal[0].second, 0.5));
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(numbers({nan, nan}, {}).size() >= 2);
+    CHECK(numbers({nan, -1}, {.scale = {.scaling = Scaling::Log}}).size() >=
+          1);
+    CHECK(numbers({1, 2}, {.scale = {.vmin = 5}}).size() >= 2);
+}
+
+TEST_CASE("imshow: problems are named") {
+    auto message = [](auto&& change) {
+        Figure f;
+        change(f.subplot(1, 1, 0));
+        const auto r = f.to_sheet();
+        REQUIRE_FALSE(r.has_value());
+        return r.error().message;
+    };
+    auto has = [](const std::string& s, const char* part) {
+        return s.find(part) != std::string::npos;
+    };
+    CHECK(has(message([](Axes& a) { a.imshow(kSix, 2, 2); }),
+              "panel 1, image 1: 2 rows of 2 need 4 values, there are 6"));
+    CHECK(has(message([](Axes& a) { a.imshow(kSix, -2, -3); }), "rows"));
+    CHECK(has(message([](Axes& a) { a.imshow(Values{}, 0, 0); }), "rows"));
+    CHECK(has(message([](Axes& a) {
+                  a.imshow(kSix, 2, 3, {.extent = Extent{1, 1, 0, 1}});
+              }), "extent"));
+    CHECK(has(message([](Axes& a) {
+                  a.imshow(kSix, 2, 3, {.scale = {.vmin = 3, .vmax = 2}});
+              }), "vmin"));
+    CHECK(has(message([](Axes& a) {
+                  a.imshow(kSix, 2, 3);
+                  a.set_xscale(Scale::Log);
+              }), "linear axes"));
+    CHECK(has(message([](Axes& a) { a.colorbar(); }), "no image"));
+    CHECK(has(message([](Axes& a) {
+                  a.imshow(kSix, 2, 3);
+                  a.colorbar({.ticks = Values{1}, .tick_labels = {"a", "b"}});
+              }), "tick labels"));
 }

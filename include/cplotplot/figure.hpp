@@ -14,6 +14,7 @@
 /// data never fails: what is wrong with it is reported by save(), render()
 /// and the like, naming the panel and the series.
 
+#include <cplotplot/colormap.hpp>
 #include <cplotplot/expected.hpp>
 #include <cplotplot/image.hpp>
 #include <cplotplot/pdf.hpp>
@@ -52,6 +53,42 @@ struct ScatterOptions {
     /// theme's.
     std::optional<double> marker_size_pt{};
     double opacity{1.0};  ///< 0 to 1.
+};
+
+/// Which row of an image is the first one of the data.
+enum class Origin : std::uint8_t {
+    Upper,  ///< The top row, as in matrices and pictures. y runs down.
+    Lower,  ///< The bottom row, as in measured x-y data. y runs up.
+};
+
+/// Where the outer edges of an image go, in axis units. left > right or
+/// bottom > top turns the axis round.
+struct Extent {
+    double left{0.0};    ///< x at the left edge.
+    double right{1.0};   ///< x at the right edge.
+    double bottom{0.0};  ///< y at the lower edge.
+    double top{1.0};     ///< y at the upper edge.
+};
+
+/// Options of Axes::imshow().
+struct ImageOptions {
+    std::optional<Colormap> cmap{};  ///< Default: the theme's.
+    ColorScale scale{};              ///< Limits and scaling of the colours.
+    /// Default: every pixel is one unit wide and high, and the centre of
+    /// the first one is at (0, 0).
+    std::optional<Extent> extent{};
+    Origin origin{Origin::Upper};  ///< Where the first row goes.
+    double opacity{1.0};           ///< 0 to 1.
+};
+
+/// Options of Axes::colorbar().
+struct ColorbarOptions {
+    std::string label{};  ///< What the values are, with their unit.
+    /// Values with a tick; default: chosen automatically. Those outside the
+    /// limits are not drawn.
+    std::optional<std::vector<double>> ticks{};
+    /// Texts of the ticks, as many as ticks; empty: the numbers.
+    std::vector<std::string> tick_labels{};
 };
 
 /// One line of a legend written by hand.
@@ -123,6 +160,21 @@ public:
     void scatter(std::span<const double> x, std::span<const double> y,
                  const ScatterOptions& options = {});
 
+    /// Show values as an image, one coloured rectangle per value. A value
+    /// that is not finite is transparent. The panel then has no grid and
+    /// equal scaling on both axes, unless grid() or set_aspect() say
+    /// otherwise, and its limits end at the image. Images lie below lines
+    /// and points.
+    /// @param values  The values, row by row; rows times columns of them.
+    /// @param rows    Number of rows, >= 1.
+    /// @param columns Number of columns, >= 1.
+    /// @param options Colours and place.
+    void imshow(std::span<const double> values, int rows, int columns,
+                const ImageOptions& options = {});
+    /// Add a colour bar at the right of the panel, for its last image.
+    /// @param options Label and ticks.
+    void colorbar(const ColorbarOptions& options = {});
+
     /// Set the limits of the x axis; first > last turns it round.
     /// @param first Value at the left edge.
     /// @param last  Value at the right edge.
@@ -154,10 +206,11 @@ public:
     void set_ylabel(std::string text);
     /// Title above the panel. @param text One line of text.
     void set_title(std::string text);
-    /// Free or equal scaling of both axes.
+    /// Free or equal scaling of both axes. Default: equal with an image,
+    /// else free.
     /// @param aspect The choice.
     void set_aspect(Aspect aspect);
-    /// Show or hide the grid.
+    /// Show or hide the grid. Default: hidden with an image, else shown.
     /// @param visible Whether it is drawn.
     void grid(bool visible);
     /// Add a legend inside the axes.

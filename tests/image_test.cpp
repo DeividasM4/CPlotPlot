@@ -67,6 +67,14 @@ TEST_CASE("image: size, orientation and partly covered pixels") {
     CHECK(im.at(0, 4).a == 0);
 }
 
+TEST_CASE("image: the page fills the image to its last pixel") {
+    // 100.4 by 50.6 pixels, rounded to 100 by 51.
+    const Image im = draw({100.4, 50.6, {box(0, 0, 100.4, 50.6, {1, 2, 3})}});
+    CHECK(im.width == 100);
+    CHECK(im.height == 51);
+    CHECK(im.at(99, 50) == Color{1, 2, 3});
+}
+
 TEST_CASE("image: opacity mixes in sRGB, also over a transparent page") {
     Sheet s{4, 4, {}};
     s.items.emplace_back(box(0, 0, 2, 4, {255, 255, 255}));

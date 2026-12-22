@@ -210,6 +210,84 @@ Sheet image_card() {
     return s;
 }
 
+std::vector<double> grid_values(int rows, int columns, const auto& f) {
+    std::vector<double> v;
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < columns; ++i) {
+            v.push_back(f(2.0 * i / (columns - 1) - 1.0,
+                          2.0 * j / (rows - 1) - 1.0));
+        }
+    }
+    return v;
+}
+
+/// A ring pattern that falls off outwards.
+double beam(double x, double y) {
+    const double r = 24.0 * std::hypot(x, y);
+    const double c = std::cos(r) / (1.0 + 0.8 * r);
+    return c * c * std::exp(-0.004 * r * r);
+}
+
+/// The same data in the colour maps for intensity.
+Figure images(const Theme& theme) {
+    Figure fig({.width_mm = 170, .height_mm = 84, .theme = theme});
+    AxesGrid g = fig.subplots(1, 2);
+    const auto v = grid_values(181, 181, beam);
+    int i = 0;
+    for (const auto& [name, map] :
+         {std::pair{"viridis", Colormap::Viridis},
+          std::pair{"turbo", Colormap::Turbo}}) {
+        Axes& ax = g[static_cast<std::size_t>(i++)];
+        ax.imshow(v, 181, 181,
+                  {.cmap = map,
+                   .scale = {.scaling = Scaling::Power, .gamma = 0.5},
+                   .extent = Extent{-420, 420, -420, 420},
+                   .origin = Origin::Lower});
+        ax.set_title(name);
+        ax.set_xlabel("x (µm)");
+        ax.set_ylabel("y (µm)");
+    }
+    return fig;
+}
+
+/// Colour bars for every kind of scaling.
+Figure colorbars(const Theme& theme) {
+    Figure fig({.width_mm = 240, .height_mm = 130, .theme = theme});
+    AxesGrid g = fig.subplots(2, 3);
+    const Extent e{-1, 1, -1, 1};
+    const auto v = grid_values(121, 121, beam);
+    const auto wave = grid_values(121, 121, [](double x, double y) {
+        return 40.0 * (x * x - y * y) + 25.0 * x * y * y;
+    });
+    const auto phase = grid_values(121, 121, [](double x, double y) {
+        return std::remainder(14.0 * (x * x + y * y), 6.283185307179586);
+    });
+    g[0].set_title("Linear");
+    g[0].imshow(v, 121, 121, {.extent = e});
+    g[0].colorbar({.label = "Intensity"});
+    g[1].set_title("Log");
+    g[1].imshow(v, 121, 121, {.scale = {.vmin = 1e-5, .scaling = Scaling::Log},
+                              .extent = e});
+    g[1].colorbar({.label = "Intensity"});
+    g[2].set_title("Power 0.5");
+    g[2].imshow(v, 121, 121,
+                {.cmap = Colormap::Turbo,
+                 .scale = {.scaling = Scaling::Power}, .extent = e});
+    g[2].colorbar({.label = "Intensity"});
+    g[3].set_title("Signed");
+    g[3].imshow(wave, 121, 121, {.cmap = Colormap::Balance, .extent = e});
+    g[3].colorbar({.label = "Height (nm)"});
+    g[4].set_title("Phase");
+    g[4].imshow(phase, 121, 121, {.cmap = Colormap::RomaO, .extent = e});
+    g[4].colorbar({.label = "Phase (rad)"});
+    g[5].set_title("Large values, 6 x 8 pixels");
+    g[5].imshow(grid_values(6, 8, [](double x, double y) {
+                    return 4e6 * (2.0 + x - y);
+                }), 6, 8);
+    g[5].colorbar({.label = "Irradiance (W/m²)"});
+    return fig;
+}
+
 /// Data that break naive layouts, one per panel.
 Figure hard_cases() {
     using V = std::vector<double>;
@@ -294,6 +372,19 @@ int main(int argc, char** argv) {
     if (!cases) {
         std::fprintf(stderr, "%s\n", cases.error().message.c_str());
         return 1;
+    }
+    for (const bool dark : {false, true}) {
+        const Theme theme = dark ? themes::dark() : themes::light();
+        const std::string end = dark ? "_dark" : "_light";
+        for (const char* ending : {".png", ".pdf", ".svg"}) {
+            const auto a = images(theme).save(out / ("images" + end + ending));
+            const auto b =
+                colorbars(theme).save(out / ("colorbars" + end + ending));
+            if (a && b) continue;
+            std::fprintf(stderr, "%s\n",
+                         (!a ? a.error() : b.error()).message.c_str());
+            return 1;
+        }
     }
     return 0;
 }

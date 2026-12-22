@@ -3,6 +3,7 @@
 /// Small types to describe how lines and points look, and the themes.
 
 #include <cplotplot/color.hpp>
+#include <cplotplot/colormap.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -66,6 +67,8 @@ struct Theme {
     Color legend_background{};  ///< Behind a legend inside the axes.
     std::vector<Color> cycle{};  ///< Colours of the series, in this order.
 
+    Colormap colormap{Colormap::Viridis};  ///< Images without their own.
+
     double title_size_pt{10.0};  ///< Panel titles (bold).
     double label_size_pt{9.0};   ///< Axis labels.
     double tick_size_pt{8.0};    ///< Numbers on the axes.
@@ -83,6 +86,8 @@ struct Theme {
     double label_pad_pt{4.0};  ///< Numbers to the axis label.
     double title_pad_pt{7.0};  ///< Frame to the title.
     double panel_gap_pt{8.0};  ///< Between neighbouring panels.
+    double colorbar_gap_pt{8.0};     ///< Panel to its colour bar.
+    double colorbar_width_pt{10.0};  ///< Width of a colour bar.
     /// Free space around the data when the limits are automatic, as a
     /// fraction of the data's extent.
     double data_margin{0.05};

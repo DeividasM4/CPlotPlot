@@ -1,5 +1,6 @@
 #include <cplotplot/colormap.hpp>
 
+#include "color_mapper.hpp"
 #include "colormap_tables.hpp"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ Limits data_range(std::span<const double> values, bool log) {
 
 /// Position of @p v between the limits, without wrapping. @p v lies
 /// strictly between them, or anywhere for a cyclic map.
-double position(double v, Limits lim, bool log) {
+double between(double v, Limits lim, bool log) {
     if (log) {
         v = std::log10(v);
         lim = {std::log10(lim.lo), std::log10(lim.hi)};
@@ -81,7 +82,9 @@ Color sample(Colormap map, double t) noexcept {
             static_cast<std::uint8_t>(c & 0xffU), 255};
 }
 
-Expected<std::vector<Color>> map_colors(std::span<const double> values,
+namespace detail {
+
+Expected<ColorMapper> ColorMapper::make(std::span<const double> values,
                                         Colormap map,
                                         const ColorScale& scale) {
     const bool log = scale.scaling == Scaling::Log;
@@ -125,34 +128,83 @@ Expected<std::vector<Color>> map_colors(std::span<const double> values,
                 (!from_data && lim.lo <= 0.0))) {
         return invalid("a log scale needs limits above zero");
     }
-    const bool all_equal = !scale.vmin && !scale.vmax && from_data &&
-                           lim.lo == lim.hi;
+    ColorMapper m;
+    m.map_ = map;
+    m.scale_ = scale;
+    m.low_ = lim.lo;
+    m.high_ = lim.hi;
+    m.all_equal_ = !scale.vmin && !scale.vmax && from_data &&
+                   lim.lo == lim.hi;
 
+    // A colour bar needs a length, whatever the values are.
+    if (!(lim.lo < lim.hi)) {
+        const bool none = range.lo > range.hi;
+        if (scale.vmin) {
+            lim.hi = log ? 10.0 * lim.lo : lim.lo + std::abs(lim.lo) + 1.0;
+        } else if (scale.vmax) {
+            lim.lo = log ? 0.1 * lim.hi : lim.hi - std::abs(lim.hi) - 1.0;
+        } else if (none) {
+            lim = log ? Limits{1.0, 10.0} : Limits{0.0, 1.0};
+        } else if (log) {
+            lim = {lim.lo / std::sqrt(10.0), lim.hi * std::sqrt(10.0)};
+        } else {
+            const double by = lim.lo == 0.0 ? 0.5 : 0.05 * std::abs(lim.lo);
+            lim = {lim.lo - by, lim.hi + by};
+        }
+    }
+    m.bar_low_ = lim.lo;
+    m.bar_high_ = lim.hi;
+    return m;
+}
+
+double ColorMapper::position(double v) const noexcept {
+    const bool log = scale_.scaling == Scaling::Log;
+    double t = 0.0;
+    if (log && v <= 0.0) {
+        t = 0.0;
+    } else if (all_equal_) {
+        return 0.5;
+    } else if (map_ == Colormap::RomaO) {
+        t = between(v, {low_, high_}, log);
+        t -= std::floor(t);
+    } else if (scale_.vmin && v <= low_) {
+        t = 0.0;  // before vmax: a given vmin may exceed all values
+    } else if (v >= high_) {
+        t = 1.0;
+    } else if (v > low_) {
+        t = between(v, {low_, high_}, log);
+    }
+    if (scale_.scaling == Scaling::Power) {
+        t = apply_gamma(t, scale_.gamma, map_);
+    }
+    return t;
+}
+
+Color ColorMapper::color(double v) const noexcept {
+    if (!std::isfinite(v)) return {0, 0, 0, 0};
+    return sample(map_, position(v));
+}
+
+double ColorMapper::bar_position(double v) const noexcept {
+    if (v <= bar_low_) return 0.0;
+    if (v >= bar_high_) return 1.0;
+    const double t = between(v, {bar_low_, bar_high_},
+                             scale_.scaling == Scaling::Log);
+    return scale_.scaling == Scaling::Power
+               ? apply_gamma(t, scale_.gamma, map_)
+               : t;
+}
+
+}  // namespace detail
+
+Expected<std::vector<Color>> map_colors(std::span<const double> values,
+                                        Colormap map,
+                                        const ColorScale& scale) {
+    const auto mapper = detail::ColorMapper::make(values, map, scale);
+    if (!mapper) return unexpected(mapper.error());
     std::vector<Color> out;
     out.reserve(values.size());
-    for (const double v : values) {
-        if (!std::isfinite(v)) {
-            out.push_back({0, 0, 0, 0});
-            continue;
-        }
-        double t = 0.0;
-        if (log && v <= 0.0) {
-            t = 0.0;
-        } else if (all_equal) {
-            t = 0.5;
-        } else if (cyclic) {
-            t = position(v, lim, log);
-            t -= std::floor(t);
-        } else if (scale.vmin && v <= lim.lo) {
-            t = 0.0;  // before vmax: a given vmin may exceed all values
-        } else if (v >= lim.hi) {
-            t = 1.0;
-        } else if (v > lim.lo) {
-            t = position(v, lim, log);
-        }
-        if (power && !all_equal) t = apply_gamma(t, scale.gamma, map);
-        out.push_back(sample(map, t));
-    }
+    for (const double v : values) out.push_back(mapper->color(v));
     return out;
 }
 
