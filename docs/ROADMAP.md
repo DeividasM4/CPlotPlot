@@ -5,7 +5,7 @@ Each milestone ends with its "done" list checked on Windows and Linux.
 ## 0. Base (this branch)
 - [x] SVG and PDF writers, font reader and tests, independent of Akymon
 - [x] CMake build and documents
-- [ ] CI green on Windows and Linux
+- [x] CI green on Windows and Linux
 
 ## 1. First figures
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.

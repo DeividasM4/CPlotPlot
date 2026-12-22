@@ -5,3 +5,4 @@ file-url: https://raw.githubusercontent.com/doctest/doctest/v2.5.3/doctest/docte
 sha256 (doctest/doctest.h): cfd518a3ef90f67e1f3ba514df23fb3627437de1a2feeba78cf5062a40021421
 license: MIT (see LICENSE.txt)
 modifications: none
+build-config: DOCTEST_CONFIG_USE_STD_HEADERS (tests/CMakeLists.txt)

@@ -9,6 +9,9 @@ foreach(_t sheet font pdf svg)
         "${PROJECT_SOURCE_DIR}/src")
     target_include_directories(cplotplot_test_${_t} SYSTEM PRIVATE
         "${PROJECT_SOURCE_DIR}/third_party/doctest")
+    # doctest otherwise forward-declares std::ostream, which MSVC rejects.
+    target_compile_definitions(cplotplot_test_${_t} PRIVATE
+        DOCTEST_CONFIG_USE_STD_HEADERS)
     cplotplot_warnings(cplotplot_test_${_t})
     add_test(NAME ${_t} COMMAND cplotplot_test_${_t})
 endforeach()
