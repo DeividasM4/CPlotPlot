@@ -10,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace cplotplot;
@@ -129,6 +130,86 @@ Sheet test_card() {
     return s;
 }
 
+/// Images of all kinds, on a striped page that shows where they are
+/// transparent.
+Sheet image_card() {
+    Sheet s{150, 90, {}};
+    auto area = [](Rect r, Color c) {
+        PathItem p = polyline(
+            std::vector<Point>{{r.x, r.y}, {r.x + r.width, r.y},
+                               {r.x + r.width, r.y + r.height},
+                               {r.x, r.y + r.height}},
+            true, Stroke{}, "");
+        p.stroke.reset();
+        p.fill = c;
+        return p;
+    };
+    s.items.emplace_back(area({0, 0, 150, 90}, {255, 255, 255}));
+    for (int i = 0; i < 50; ++i) {
+        s.items.emplace_back(area({3.0 * i, 0, 1, 90}, {232, 234, 238}));
+    }
+    // Colour from a function of the position (0 to 1, y down).
+    auto image = [&](Rect r, int w, int h, const auto& color) {
+        ImageItem i;
+        i.pixels.width = w;
+        i.pixels.height = h;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const Color c = color((x + 0.5) / w, (y + 0.5) / h);
+                i.pixels.rgba.insert(i.pixels.rgba.end(),
+                                     {c.r, c.g, c.b, c.a});
+            }
+        }
+        i.box = r;
+        return i;
+    };
+    auto label = [&](Point at, std::string text) {
+        TextItem t;
+        t.at = at;
+        t.size_mm = 8 / kPointsPerMm;
+        t.text = std::move(text);
+        s.items.emplace_back(t);
+    };
+    auto rings = [](double x, double y) {
+        const double r = std::hypot(x - 0.35, y - 0.35);
+        return sample(Colormap::Viridis, 0.5 + 0.5 * std::cos(60 * r));
+    };
+    auto letter = [](double x, double y) {  // an F: which way is up?
+        const bool on = x < 0.4 || y < 0.2 || (y > 0.4 && y < 0.6 && x < 0.8);
+        return on ? Color{76, 114, 176} : Color{255, 220, 160};
+    };
+    auto rgb = [](double x, double y) {
+        return Color{static_cast<std::uint8_t>(255 * x),
+                     static_cast<std::uint8_t>(255 * y), 128};
+    };
+    auto fading = [](double x, double y) {
+        Color c = sample(Colormap::Turbo, x);
+        c.a = static_cast<std::uint8_t>(255 * (1 - y));
+        return c;
+    };
+    auto holes = [](double x, double y) {
+        return sample(Colormap::Turbo,
+                      std::hypot(x - 0.5, y - 0.5) < 0.2 ? std::nan("") : x);
+    };
+    s.items.emplace_back(image({5, 50, 25, 32}, 5, 5, letter));
+    label({5, 45}, "5 x 5, F");
+    s.items.emplace_back(image({35, 50, 32, 32}, 40, 40, rings));
+    label({35, 45}, "40 x 40");
+    s.items.emplace_back(image({72, 50, 32, 32}, 1200, 1200, rings));
+    label({72, 45}, "1200 x 1200");
+    s.items.emplace_back(image({109, 50, 36, 32}, 300, 260, rgb));
+    label({109, 45}, "many colours");
+    s.items.emplace_back(image({5, 8, 40, 30}, 128, 64, fading));
+    label({5, 3}, "fading out");
+    s.items.emplace_back(image({52, 8, 40, 30}, 40, 30, holes));
+    label({52, 3}, "a hole");
+    ImageItem cut = image({94, 3, 50, 45}, 20, 18, rings);
+    cut.clip = Rect{99, 8, 40, 30};
+    s.items.emplace_back(cut);
+    label({99, 3}, "clipped");
+    return s;
+}
+
 /// Data that break naive layouts, one per panel.
 Figure hard_cases() {
     using V = std::vector<double>;
@@ -185,23 +266,28 @@ Figure hard_cases() {
 
 int main(int argc, char** argv) {
     const std::filesystem::path out = argc > 1 ? argv[1] : ".";
-    const Sheet card = test_card();
-    const auto svg = write_svg(card);
-    const auto pdf = write_pdf({card}, {.title = "Display list test card"});
-    const auto image = render_image(card, 200);
-    if (!svg || !pdf || !image) {
-        std::fprintf(stderr, "%s\n", (!svg   ? svg.error()
-                                       : !pdf ? pdf.error()
-                                              : image.error())
-                                         .message.c_str());
-        return 1;
-    }
-    const auto png = write_png(*image, 200);
-    if (!png || !write(out / "test_card.svg", *svg) ||
-        !write(out / "test_card.pdf", *pdf) ||
-        !write(out / "test_card.png", *png)) {
-        std::fprintf(stderr, "cannot write to %s\n", out.string().c_str());
-        return 1;
+    for (const auto& [name, card] :
+         {std::pair{"test_card", test_card()},
+          std::pair{"image_card", image_card()}}) {
+        const auto svg = write_svg(card);
+        const auto pdf = write_pdf({card}, {.title = name});
+        const auto image = render_image(card, 200);
+        if (!svg || !pdf || !image) {
+            std::fprintf(stderr, "%s\n", (!svg   ? svg.error()
+                                          : !pdf ? pdf.error()
+                                                 : image.error())
+                                             .message.c_str());
+            return 1;
+        }
+        const auto png = write_png(*image, 200);
+        const std::string file = name;
+        if (!png || !write(out / (file + ".svg"), *svg) ||
+            !write(out / (file + ".pdf"), *pdf) ||
+            !write(out / (file + ".png"), *png)) {
+            std::fprintf(stderr, "cannot write to %s\n",
+                         out.string().c_str());
+            return 1;
+        }
     }
     const auto cases = hard_cases().save(out / "hard_cases.png",
                                          {.dpi = 180});

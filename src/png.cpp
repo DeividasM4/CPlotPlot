@@ -2,11 +2,14 @@
 #include <cplotplot/image.hpp>
 
 #include "deflate.hpp"
+#include "stored_image.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
+#include <string>
 #include <string_view>
 
 namespace cplotplot {
@@ -37,10 +40,44 @@ int paeth(int left, int up, int corner) {
     return b <= c ? up : corner;
 }
 
-/// The scan lines, each with the filter that gives the smallest sum of
-/// absolute differences (the PNG specification's suggestion).
-std::string filtered(const std::string& raw, std::size_t row,
-                     std::size_t bpp) {
+/// Everything before the pixel data.
+std::string start(const Image& image, char color_type) {
+    std::string head;
+    put32(head, static_cast<std::uint32_t>(image.width));
+    put32(head, static_cast<std::uint32_t>(image.height));
+    head += '\x08';  // bits per channel
+    head += color_type;
+    head.append(3, '\0');  // deflate, filters, not interlaced
+    std::string out = "\x89PNG\r\n\x1A\n";
+    chunk(out, "IHDR", head);
+    chunk(out, "sRGB", std::string_view("\0", 1));
+    return out;
+}
+
+/// The pixel data as RGB or RGBA, and the end of the file.
+void add_pixels(std::string& out, const Image& image, bool opaque) {
+    const std::size_t bpp = opaque ? 3 : 4;
+    std::string raw;
+    raw.reserve(image.rgba.size() / 4 * bpp);
+    for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+        for (std::size_t c = 0; c < bpp; ++c) {
+            raw.push_back(static_cast<char>(image.rgba[i + c]));
+        }
+    }
+    chunk(out, "IDAT",
+          detail::zlib_compress(detail::png_filtered(
+              raw, static_cast<std::size_t>(image.width) * bpp, bpp)));
+    chunk(out, "IEND", {});
+}
+
+}  // namespace
+
+namespace detail {
+
+// The filter with the smallest sum of absolute differences, as the PNG
+// specification suggests.
+std::string png_filtered(std::string_view raw, std::size_t row,
+                         std::size_t bpp) {
     std::string out;
     out.reserve(raw.size() + raw.size() / row);
     std::array<std::string, 5> tries;
@@ -72,7 +109,40 @@ std::string filtered(const std::string& raw, std::size_t row,
     return out;
 }
 
-}  // namespace
+std::string small_png(const Image& image) {
+    const std::optional<Palette> palette = make_palette(image);
+    if (!palette) {
+        const bool opaque = !see_through(image);
+        std::string out = start(image, opaque ? '\x02' : '\x06');
+        add_pixels(out, image, opaque);
+        return out;
+    }
+    std::string out = start(image, '\x03');
+    std::string rgb, alpha;
+    bool opaque = true;
+    for (const Color c : palette->colors) {
+        rgb += static_cast<char>(c.r);
+        rgb += static_cast<char>(c.g);
+        rgb += static_cast<char>(c.b);
+        alpha += static_cast<char>(c.a);
+        opaque = opaque && c.a == 255;
+    }
+    chunk(out, "PLTE", rgb);
+    if (!opaque) chunk(out, "tRNS", alpha);
+    // Numbers in a table are not smooth, so the rows stay unfiltered.
+    const auto w = static_cast<std::size_t>(image.width);
+    std::string rows;
+    rows.reserve(palette->index.size() + palette->index.size() / w);
+    for (std::size_t at = 0; at < palette->index.size(); at += w) {
+        rows.push_back('\0');
+        rows.append(palette->index, at, w);
+    }
+    chunk(out, "IDAT", zlib_compress(rows));
+    chunk(out, "IEND", {});
+    return out;
+}
+
+}  // namespace detail
 
 Color Image::at(int x, int y) const {
     const std::size_t i =
@@ -89,28 +159,8 @@ Expected<std::string> write_png(const Image& image, double dpi) {
         return unexpected(Error{code::kImageInvalid,
                                 "image: size and pixel data do not match"});
     }
-    bool opaque = true;
-    for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
-        opaque = opaque && image.rgba[i] == 255;
-    }
-    const std::size_t bpp = opaque ? 3 : 4;
-    std::string raw;
-    raw.reserve(w * h * bpp);
-    for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
-        for (std::size_t c = 0; c < bpp; ++c) {
-            raw.push_back(static_cast<char>(image.rgba[i + c]));
-        }
-    }
-    std::string head;
-    put32(head, static_cast<std::uint32_t>(w));
-    put32(head, static_cast<std::uint32_t>(h));
-    head += '\x08';                    // bits per channel
-    head += opaque ? '\x02' : '\x06';  // RGB or RGBA
-    head.append(3, '\0');              // deflate, filters, not interlaced
-
-    std::string out = "\x89PNG\r\n\x1A\n";
-    chunk(out, "IHDR", head);
-    chunk(out, "sRGB", std::string_view("\0", 1));
+    const bool opaque = !detail::see_through(image);
+    std::string out = start(image, opaque ? '\x02' : '\x06');
     if (std::isfinite(dpi) && dpi > 0.0 && dpi < 1e6) {
         std::string phys;
         const auto per_metre =
@@ -120,8 +170,7 @@ Expected<std::string> write_png(const Image& image, double dpi) {
         phys += '\x01';  // the unit is the metre
         chunk(out, "pHYs", phys);
     }
-    chunk(out, "IDAT", detail::zlib_compress(filtered(raw, w * bpp, bpp)));
-    chunk(out, "IEND", {});
+    add_pixels(out, image, opaque);
     return out;
 }
 

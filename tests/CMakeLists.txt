@@ -16,7 +16,7 @@ foreach(_t sheet colormap figure font font_subset image pdf svg ticks)
     add_test(NAME ${_t} COMMAND cplotplot_test_${_t})
 endforeach()
 # These unpack PNG and PDF files with their own copy of miniz.
-foreach(_t figure image pdf)
+foreach(_t figure image pdf svg)
     target_sources(cplotplot_test_${_t} PRIVATE miniz_for_tests.cpp)
     target_include_directories(cplotplot_test_${_t} SYSTEM PRIVATE
         "${PROJECT_SOURCE_DIR}/third_party/miniz")

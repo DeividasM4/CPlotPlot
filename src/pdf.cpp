@@ -6,6 +6,7 @@
 
 #include "deflate.hpp"
 #include "font_subset.hpp"
+#include "stored_image.hpp"
 #include "writer_common.hpp"
 
 #include <algorithm>
@@ -186,6 +187,7 @@ struct Shared {
     /// Marker shapes, each once: content stream -> number from 1.
     std::map<std::string, std::size_t> shapes;
     std::vector<std::pair<std::string, Rect>> shape_list;  ///< by number
+    std::vector<const ImageItem*> images;                  ///< by number
 };
 
 /// Writes one content stream and collects what it refers to.
@@ -201,6 +203,15 @@ public:
             cs_ += painted_path(*p);
         } else if (const auto* m = std::get_if<MarkerItem>(&item)) {
             markers(*m);
+        } else if (const auto* im = std::get_if<ImageItem>(&item)) {
+            set_clip(im->clip);
+            set_color({now_.fill.r, now_.fill.g, now_.fill.b}, false);
+            shared_.images.push_back(im);
+            images.insert(shared_.images.size());
+            cs_ += "q " + pt(im->box.width) + " 0 0 " + pt(im->box.height) +
+                   " " + pt(im->box.x) + " " + pt(im->box.y) + " cm /I" +
+                   std::to_string(shared_.images.size()) + " Do Q\n";
+            see_through = see_through || detail::see_through(im->pixels);
         } else {
             return text(std::get<TextItem>(item));
         }
@@ -215,6 +226,8 @@ public:
 
     std::set<std::size_t> fonts;   ///< Fonts used, as in kWeights.
     std::set<std::size_t> shapes;  ///< Marker shapes used.
+    std::set<std::size_t> images;  ///< Images used.
+    bool see_through{false};       ///< An image has transparent pixels.
     std::set<int> stroke_alphas;   ///< Opacities of lines, 0 to 255.
     std::set<int> fill_alphas;     ///< Opacities of areas and texts.
 
@@ -515,6 +528,52 @@ Expected<void> write_font(PdfBody& pdf, std::size_t first,
     return {};
 }
 
+/// Write an image and, when some of it is transparent, its opacities as
+/// the object after it.
+void write_image(PdfBody& pdf, std::size_t num, const ImageItem& item,
+                 bool see_through) {
+    const detail::Repeat by = detail::sharp_repeat(item);
+    const Image image = detail::repeated(item.pixels, by);
+    const auto w = static_cast<std::size_t>(image.width);
+    const std::string size = "/Type /XObject /Subtype /Image /Width " +
+                             std::to_string(image.width) + " /Height " +
+                             std::to_string(image.height) +
+                             " /BitsPerComponent 8";
+    const std::string mask =
+        see_through ? " /SMask " + std::to_string(num + 1) + " 0 R" : "";
+    if (const auto palette = detail::make_palette(image)) {
+        std::string table;
+        for (const Color c : palette->colors) {
+            hex2(table, c.r);
+            hex2(table, c.g);
+            hex2(table, c.b);
+        }
+        pdf.stream(num, palette->index,
+                   size + " /ColorSpace [/Indexed /DeviceRGB " +
+                       std::to_string(palette->colors.size() - 1) + " <" +
+                       table + ">]" + mask);
+    } else {
+        std::string rgb;
+        rgb.reserve(image.rgba.size() / 4 * 3);
+        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                rgb.push_back(static_cast<char>(image.rgba[i + c]));
+            }
+        }
+        pdf.stream(num, detail::png_filtered(rgb, 3 * w, 3),
+                   size + " /ColorSpace /DeviceRGB /DecodeParms << "
+                          "/Predictor 15 /Colors 3 /Columns " +
+                       std::to_string(w) + " >>" + mask);
+    }
+    if (!see_through) return;
+    std::string alpha;
+    alpha.reserve(image.rgba.size() / 4);
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
+        alpha.push_back(static_cast<char>(image.rgba[i]));
+    }
+    pdf.stream(num + 1, alpha, size + " /ColorSpace /DeviceGray");
+}
+
 /// Metadata as the /Info dictionary.
 Expected<std::string> info_dictionary(const PdfInfo& info) {
     std::string out = "<<";
@@ -575,7 +634,7 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
     if (!info_dict) return unexpected(info_dict.error());
 
     // Object numbers: 1 catalog, 2 pages, 3 info, then the fonts used, the
-    // marker shapes, and a page and its content stream per sheet.
+    // marker shapes, the images, and a page and its content stream per sheet.
     std::size_t next = 4;
     std::array<std::size_t, kWeights.size()> font_at{};
     for (std::size_t f = 0; f < kWeights.size(); ++f) {
@@ -585,6 +644,13 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
     }
     const std::size_t first_shape = next;
     next += shared.shape_list.size();
+    std::vector<std::size_t> image_at;
+    std::vector<bool> image_see_through;
+    for (const ImageItem* im : shared.images) {
+        image_at.push_back(next);
+        image_see_through.push_back(detail::see_through(im->pixels));
+        next += image_see_through.back() ? 2u : 1u;
+    }
     const std::size_t first_page = next;
 
     std::vector<Page> pages;
@@ -610,12 +676,16 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
             entries += " /A" + std::to_string(a) + " << /ca " +
                        unit(static_cast<std::uint8_t>(a)) + " >>";
         }
-        page.transparent = !entries.empty();
+        page.transparent = !entries.empty() || w.see_through;
         group("ExtGState", entries);
         entries.clear();
         for (const std::size_t m : w.shapes) {
             entries += " /M" + std::to_string(m) + " " +
                        std::to_string(first_shape + m - 1) + " 0 R";
+        }
+        for (const std::size_t m : w.images) {
+            entries += " /I" + std::to_string(m) + " " +
+                       std::to_string(image_at[m - 1]) + " 0 R";
         }
         group("XObject", entries);
         pages.push_back(std::move(page));
@@ -644,6 +714,10 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
                    "/Type /XObject /Subtype /Form /BBox [" + pt(box.x) +
                        " " + pt(box.y) + " " + pt(box.x + box.width) + " " +
                        pt(box.y + box.height) + "] /Resources << >>");
+    }
+    for (std::size_t i = 0; i < shared.images.size(); ++i) {
+        write_image(pdf, image_at[i], *shared.images[i],
+                    image_see_through[i]);
     }
     for (std::size_t i = 0; i < pages.size(); ++i) {
         const std::size_t page = first_page + 2 * i;

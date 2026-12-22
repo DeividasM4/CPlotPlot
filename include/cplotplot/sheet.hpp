@@ -16,6 +16,7 @@
 ///
 #include <cplotplot/color.hpp>
 #include <cplotplot/font.hpp>
+#include <cplotplot/pixels.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -249,8 +250,17 @@ struct MarkerItem {
     std::string tag;  ///< Semantic tag (tests and preview only).
 };
 
+/// Pixels stretched over a rectangle. Every format shows them as sharp
+/// little rectangles, without a smooth change from one to the next.
+struct ImageItem {
+    Image pixels{};  ///< First row at the top; at least one pixel.
+    Rect box{};      ///< Where the outer edges of the pixels go [mm].
+    std::optional<Rect> clip{};  ///< Only what lies inside is drawn.
+    std::string tag;  ///< Semantic tag (tests and preview only).
+};
+
 /// One primitive of the display list.
-using Item = std::variant<PathItem, TextItem, MarkerItem>;
+using Item = std::variant<PathItem, TextItem, MarkerItem, ImageItem>;
 
 /// A sheet: one page.
 struct Sheet {

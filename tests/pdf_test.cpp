@@ -625,3 +625,84 @@ TEST_CASE("pdf: bold text has a font of its own") {
     // Bold alone takes the first free object numbers.
     CHECK(has(one_page({bold}).dict, "/Font << /F2 4 0 R >>"));
 }
+
+TEST_CASE("pdf: images with a colour table, with RGB and with opacity") {
+    ImageItem item;
+    item.pixels = {2, 1, {255, 0, 0, 255, 0, 0, 16, 255}};
+    item.box = {25.4, 50.8, 0.127, 12.7};  // 0.06 mm per pixel
+    OnePage p = one_page({item});
+    CHECK(p.content == kStart + "q 0.36 0 0 36 72 144 cm /I1 Do Q\n");
+    CHECK_FALSE(has(p.dict, "/Group"));
+    std::size_t at = t::dict_ref(p.dict, "/XObject << /I1 ");
+    std::string dict = t::object(p.doc, at);
+    CHECK(has(dict, "/Subtype /Image /Width 2 /Height 1 "
+                    "/BitsPerComponent 8 /ColorSpace [/Indexed /DeviceRGB 1 "
+                    "<FF0000000010>]"));
+    CHECK_FALSE(has(dict, "/SMask"));
+    CHECK(t::stream(p.doc, at) == std::string("\0\1", 2));
+
+    // Opacity is an image of its own, in the object after it.
+    item.pixels.rgba[7] = 51;
+    p = one_page({item});
+    CHECK(has(p.dict, "/Group"));
+    at = t::dict_ref(p.dict, "/I1 ");
+    const std::size_t mask = t::dict_ref(t::object(p.doc, at), "/SMask ");
+    CHECK(mask == at + 1);
+    CHECK(has(t::object(p.doc, mask), "/Width 2 /Height 1 "
+                                      "/BitsPerComponent 8 "
+                                      "/ColorSpace /DeviceGray"));
+    CHECK(t::stream(p.doc, mask) == "\xFF\x33");
+
+    // Pixels of 6.35 mm are repeated 64 times across: 0.0992 mm.
+    item.pixels.rgba[7] = 255;
+    item.box.width = 12.7;
+    p = one_page({item});
+    CHECK(has(p.doc.bytes, "/Width 128 /Height 1 "));
+
+    // An image after a see-through area is not see-through itself.
+    PathItem area = circle({5, 5}, 2, std::nullopt, Color{0, 0, 0, 51}, "");
+    p = one_page({area, item});
+    CHECK(p.content.find("/A255 gs\n") < p.content.find("/I1 Do"));
+
+    // More than 256 colours: rows with PNG filters, undone here.
+    ImageItem many;
+    many.pixels.width = 300;
+    many.pixels.height = 2;
+    for (int i = 0; i < 600; ++i) {
+        many.pixels.rgba.insert(
+            many.pixels.rgba.end(),
+            {static_cast<std::uint8_t>(i % 251),
+             static_cast<std::uint8_t>(i / 251), 5, 255});
+    }
+    many.box = {0, 0, 10, 0.2};
+    p = one_page({many});
+    at = t::dict_ref(p.dict, "/I1 ");
+    CHECK(has(t::object(p.doc, at),
+              "/ColorSpace /DeviceRGB /DecodeParms << /Predictor 15 "
+              "/Colors 3 /Columns 300 >>"));
+    const std::string raw = t::stream(p.doc, at);
+    REQUIRE(raw.size() == 2 * 901);
+    auto u8 = [&](std::size_t i) {
+        return static_cast<int>(static_cast<unsigned char>(raw[i]));
+    };
+    std::vector<int> up(900, 0);
+    bool same = true;
+    for (std::size_t y = 0; y < 2; ++y) {
+        std::vector<int> row(900, 0);
+        for (std::size_t i = 0; i < 900; ++i) {
+            const int a = i >= 3 ? row[i - 3] : 0, b = up[i];
+            const int c = i >= 3 ? up[i - 3] : 0;
+            const int e = a + b - c;
+            const int ea = std::abs(e - a), eb = std::abs(e - b),
+                      ec = std::abs(e - c);
+            const int paeth = ea <= eb && ea <= ec ? a : eb <= ec ? b : c;
+            const int guess[5] = {0, a, b, (a + b) / 2, paeth};
+            REQUIRE(u8(y * 901) < 5);
+            row[i] = (u8(y * 901 + 1 + i) + guess[u8(y * 901)]) & 0xFF;
+            const std::size_t px = 4 * (300 * y + i / 3) + i % 3;
+            same = same && row[i] == int{many.pixels.rgba[px]};
+        }
+        up = row;
+    }
+    CHECK(same);
+}

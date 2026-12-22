@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include "glyph_outline.hpp"
+#include "png_test_reader.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -262,4 +263,74 @@ TEST_CASE("glyph outlines: known shapes and refused input") {
         CHECK_FALSE(detail::glyph_outline(ttf, n).has_value());
         CHECK_FALSE(detail::glyph_outline(ttf.first(5000), 36).has_value());
     }
+}
+
+namespace {
+
+/// Decode base64 (RFC 4648) by looking every digit up.
+std::string from_base64(const std::string& s) {
+    const std::string digits =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    REQUIRE(s.size() % 4 == 0);
+    std::string out;
+    unsigned bits = 0;
+    int have = 0;
+    for (const char c : s) {
+        if (c == '=') break;
+        const std::size_t v = digits.find(c);
+        REQUIRE(v != std::string::npos);
+        bits = (bits << 6 | static_cast<unsigned>(v)) & 0xFFFFu;
+        have += 6;
+        if (have >= 8) {
+            have -= 8;
+            out.push_back(static_cast<char>(bits >> have & 0xFFu));
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("svg: an image is embedded once, sharp and the right way up") {
+    // Three lengths of the PNG file cover all endings of base64.
+    for (int w = 1; w <= 6; ++w) {
+        ImageItem item;
+        item.pixels.width = w;
+        item.pixels.height = 1;
+        for (int i = 0; i < w; ++i) {
+            const auto v = static_cast<std::uint8_t>(40 * i);
+            item.pixels.rgba.insert(item.pixels.rgba.end(), {v, 7, 9, 255});
+        }
+        // 0.05 mm per pixel is fine enough to be stored as it is.
+        item.box = {10, 20, 0.05 * w, 5};
+        const std::string doc = svg({100, 80, {item}});
+        const std::size_t at = doc.find("<image");
+        REQUIRE(at != std::string::npos);
+        CHECK(num(attr(doc, "x", at)) == 10);
+        CHECK(num(attr(doc, "y", at)) == 55);  // 80 - 20 - 5
+        CHECK(num(attr(doc, "width", at)) == doctest::Approx(0.05 * w));
+        CHECK(num(attr(doc, "height", at)) == 5);
+        CHECK(attr(doc, "preserveAspectRatio", at) == "none");
+        CHECK(doc.find("image-rendering") == std::string::npos);
+        const std::string data = attr(doc, "xlink:href", at);
+        const std::string head = "data:image/png;base64,";
+        REQUIRE(data.substr(0, head.size()) == head);
+        const Image back =
+            test::decode_png(from_base64(data.substr(head.size())));
+        CHECK(back.width == w);
+        CHECK(back.rgba == item.pixels.rgba);
+    }
+    // Large pixels are repeated, and the viewer is asked not to blur them.
+    ImageItem large;
+    large.pixels = {2, 1, {1, 2, 3, 255, 4, 5, 6, 255}};
+    large.box = {0, 0, 0.6, 1};
+    large.clip = Rect{0, 0, 0.5, 1};
+    const std::string doc = svg({10, 10, {large}});
+    CHECK(doc.find("<g clip-path") < doc.find("<image"));
+    CHECK(doc.find("image-rendering:pixelated") != std::string::npos);
+    const std::string data = attr(doc, "xlink:href", doc.find("<image"));
+    const Image back = test::decode_png(from_base64(data.substr(22)));
+    CHECK(back.width == 6);  // 0.3 mm in three blocks each
+    CHECK(back.at(2, 0) == Color{1, 2, 3});
+    CHECK(back.at(3, 0) == Color{4, 5, 6});
 }

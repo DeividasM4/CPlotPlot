@@ -150,7 +150,81 @@ public:
         edges_.clear();
     }
 
+    /// Paint an image over the rectangle between two corners [pixels].
+    /// Every pixel gets the average of the part of the image it covers.
+    void image(const Image& im, Point low, Point high) {
+        const std::vector<Span> across =
+            spans(grid(low.x), grid(high.x), im.width, clip_x0_, clip_x1_);
+        const std::vector<Span> down =
+            spans(grid(low.y), grid(high.y), im.height, clip_y0_, clip_y1_);
+        const std::int64_t part = kLines * std::int64_t{im.width} *
+                                  im.height * 255;  // 1 / kFull of a pixel
+        for (const Span& y : down) {
+            std::uint8_t* row = image_.rgba.data() +
+                                4 * static_cast<std::size_t>(y.pixel) *
+                                    static_cast<std::size_t>(w_);
+            for (const Span& x : across) {
+                std::int64_t rgb[3] = {0, 0, 0}, alpha = 0;
+                for (std::int64_t j = y.first; j < y.last; ++j) {
+                    const std::uint8_t* from =
+                        im.rgba.data() + 4 * static_cast<std::size_t>(
+                                                 j * im.width + x.first);
+                    const std::int64_t tall = y.share(j);
+                    for (std::int64_t i = x.first; i < x.last;
+                         ++i, from += 4) {
+                        const std::int64_t a = tall * x.share(i) * from[3];
+                        alpha += a;
+                        for (int c = 0; c < 3; ++c) rgb[c] += a * from[c];
+                    }
+                }
+                if (alpha == 0) continue;
+                auto mean = [&](std::int64_t sum) {
+                    return static_cast<std::uint8_t>((sum + alpha / 2) /
+                                                     alpha);
+                };
+                mix(row + 4 * x.pixel,
+                    {mean(rgb[0]), mean(rgb[1]), mean(rgb[2]), 255},
+                    (alpha + part / 2) / part);
+            }
+        }
+    }
+
 private:
+    /// The cells of an image that one row or column of pixels covers. In
+    /// units of 1 / cells of a grid step, all edges are whole numbers.
+    struct Span {
+        std::int64_t pixel;       ///< Row or column.
+        std::int64_t low, high;   ///< The covered stretch.
+        std::int64_t origin, step;  ///< Cell i starts at origin + i step.
+        std::int64_t first, last;   ///< Cells first <= i < last.
+
+        /// Length of the stretch inside a cell.
+        [[nodiscard]] std::int64_t share(std::int64_t i) const {
+            const std::int64_t a = origin + i * step;
+            return std::min(high, a + step) - std::max(low, a);
+        }
+    };
+
+    /// @p a and @p b are the image's edges, @p from and @p to the clip's
+    /// [grid steps].
+    static std::vector<Span> spans(std::int64_t a, std::int64_t b,
+                                   std::int64_t cells, std::int64_t from,
+                                   std::int64_t to) {
+        std::vector<Span> out;
+        const std::int64_t begin = std::max(a, from);
+        const std::int64_t end = std::min(b, to);
+        for (std::int64_t p = begin / kGrid; p * kGrid < end; ++p) {
+            Span s{p, std::max(begin, p * kGrid) * cells,
+                   std::min(end, (p + 1) * kGrid) * cells, a * cells, b - a,
+                   0, 0};
+            if (s.low >= s.high) continue;
+            s.first = (s.low - s.origin) / s.step;
+            s.last = (s.high - s.origin + s.step - 1) / s.step;
+            out.push_back(s);
+        }
+        return out;
+    }
+
     /// One polygon side, for the sample lines first <= line < last.
     struct Edge {
         std::int64_t x0, y0, x1, y1;
@@ -524,6 +598,11 @@ public:
         } else if (const auto* m = std::get_if<MarkerItem>(&item)) {
             clip(m->clip);
             for (const Point q : m->at) path(m->shape, q);
+        } else if (const auto* im = std::get_if<ImageItem>(&item)) {
+            clip(im->clip);
+            const Rect& b = im->box;
+            canvas_.image(im->pixels, px({b.x, b.y + b.height}),
+                          px({b.x + b.width, b.y}));
         } else {
             const auto& t = std::get<TextItem>(item);
             Expected<detail::PlacedText> placed = detail::place_text(t);

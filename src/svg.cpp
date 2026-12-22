@@ -3,9 +3,12 @@
 #include <cplotplot/font.hpp>
 
 #include "glyph_outline.hpp"
+#include "stored_image.hpp"
 #include "writer_common.hpp"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -46,6 +49,26 @@ void append_xml(std::string& out, char32_t c) {
         out.push_back(static_cast<char>(0x80u | ((c >> 6) & 0x3Fu)));
         out.push_back(static_cast<char>(0x80u | (c & 0x3Fu)));
     }
+}
+
+/// Base64 (RFC 4648).
+std::string base64(std::string_view bytes) {
+    static constexpr char kDigits[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((bytes.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < bytes.size(); i += 3) {
+        const std::size_t n = std::min<std::size_t>(bytes.size() - i, 3);
+        std::uint32_t v = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            v = v << 8 |
+                (k < n ? static_cast<unsigned char>(bytes[i + k]) : 0u);
+        }
+        for (std::size_t k = 0; k < 4; ++k) {
+            out.push_back(k <= n ? kDigits[v >> (18 - 6 * k) & 63u] : '=');
+        }
+    }
+    return out;
 }
 
 /// A name made from the content it stands for: equal content, equal name.
@@ -151,6 +174,10 @@ public:
             markers(*m);
             return {};
         }
+        if (const auto* im = std::get_if<ImageItem>(&item)) {
+            image(*im);
+            return {};
+        }
         const auto& t = std::get<TextItem>(item);
         Expected<detail::PlacedText> placed = detail::place_text(t);
         if (!placed) return unexpected(std::move(placed).error());
@@ -194,6 +221,26 @@ private:
         const std::string id = content_id('c', rect);
         defs_[id] = "<clipPath id=\"" + id + "\">" + rect + "</clipPath>\n";
         body_ += "<g clip-path=\"url(#" + id + ")\">\n";
+    }
+
+    void image(const ImageItem& m) {
+        set_clip(m.clip);
+        const detail::Repeat by = detail::sharp_repeat(m);
+        const bool large = by.x > 1 || by.y > 1;
+        body_ += "<image x=\"" + num(m.box.x) + "\" y=\"" +
+                 num(h_ - m.box.y - m.box.height) + "\" width=\"" +
+                 num(m.box.width) + "\" height=\"" + num(m.box.height) +
+                 "\" preserveAspectRatio=\"none\"";
+        // Not for fine images: viewers would leave pixels out where they
+        // show the image smaller than it is.
+        if (large) {
+            body_ += " image-rendering=\"optimizeSpeed\" "
+                     "style=\"image-rendering:pixelated\"";
+        }
+        body_ += " xlink:href=\"data:image/png;base64," +
+                 base64(detail::small_png(
+                     large ? detail::repeated(m.pixels, by) : m.pixels)) +
+                 "\"/>\n";
     }
 
     void markers(const MarkerItem& m) {
