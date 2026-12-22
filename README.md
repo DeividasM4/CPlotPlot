@@ -12,7 +12,7 @@ The API it is heading for:
 ```cpp
 using namespace cplotplot;
 
-Figure fig({.width_mm = 160, .height_mm = 100, .theme = themes::clean()});
+Figure fig({.width_mm = 160, .height_mm = 100, .theme = themes::light()});
 Axes& ax = fig.subplot(1, 1, 0);
 ax.plot(x, y, {.label = "Tangential", .line_width_pt = 1.5});
 ax.set_xlabel("Spatial frequency [cycles/mm]");
@@ -44,4 +44,4 @@ target_link_libraries(my_app PRIVATE CPlotPlot::cplotplot)
 | [DECISIONS](docs/DECISIONS.md) | What was decided and what is open |
 
 Third-party files: [third_party/README.md](third_party/README.md). The
-licence of the library itself is not chosen yet (DECISIONS, open question 1).
+library itself has no licence file yet, so all rights are reserved.

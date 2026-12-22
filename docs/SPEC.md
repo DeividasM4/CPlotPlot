@@ -27,7 +27,7 @@ in other C++ projects.
 
 ## Output
 - **SVG and PDF:** vector. PDF text can be searched and copied; for SVG see
-  DECISIONS, open question 4.
+  DECISIONS, open question 3.
 - **PNG:** drawn on the CPU, at a chosen resolution.
 - **Image in memory:** RGBA pixels, which any app can show as a texture in
   Vulkan, OpenGL or ImGui.

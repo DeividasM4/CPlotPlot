@@ -11,14 +11,15 @@
 | D-5 | 2026-12-22 | Themes from the first milestone, with a default better than matplotlib's | The bare look was a reason to start the library |
 | D-6 | 2026-12-22 | `show()` opens a temporary file in the system viewer; apps use the in-memory image | No window code in the library |
 | D-7 | 2026-12-22 | CI runs on Linux only; the owner tests Windows locally | As in Akymon |
+| D-8 | 2026-12-22 | The repository is public | Owner's choice |
+| D-9 | 2026-12-22 | The default look is ImPlot's, with a light version for papers and documents; `docs/style/` is the target. Final details are approved in milestone 1 | The owner likes the look of Akymon's windows |
 
 ## Open (recommendation first)
 
 | No. | Question | Options | Needed by |
 |---|---|---|---|
-| 1 | Licence of the library | (a) private for now; (b) MIT or similar | before anyone else uses it |
-| 2 | PNG renderer | (a) our own small anti-aliased path filler: fits the display list and gives the same bytes everywhere; (b) an existing one | milestone 1 |
-| 3 | Compression for PNG and PDF | (a) a small vendored library such as miniz, licence and version to be checked; (b) uncompressed at first | milestone 1 |
-| 4 | Text in SVG | (a) draw glyph outlines, with a setting for real text; (b) embed the font in each file | milestone 1 |
-| 5 | Errors in the public API | (a) `Expected`, as in the copied code and Akymon; (b) exceptions | milestone 1 |
-| 6 | The name | (a) keep CPlotPlot; (b) another, if a similar project gets in the way | before the first release |
+| 1 | PNG renderer | (a) our own small anti-aliased path filler: fits the display list and gives the same bytes everywhere; (b) an existing one | milestone 1 |
+| 2 | Compression for PNG and PDF | (a) a small vendored library such as miniz, licence and version to be checked; (b) uncompressed at first | milestone 1 |
+| 3 | Text in SVG | (a) draw glyph outlines, with a setting for real text; (b) embed the font in each file | milestone 1 |
+| 4 | Errors in the public API | (a) `Expected`, as in the copied code and Akymon; (b) exceptions | milestone 1 |
+| 5 | The name | (a) keep CPlotPlot; (b) another, if a similar project gets in the way | before the first release |

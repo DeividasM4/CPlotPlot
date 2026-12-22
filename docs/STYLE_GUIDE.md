@@ -11,30 +11,51 @@ theme.
 
 | Theme | For |
 |---|---|
-| `clean` (default) | Screens, reports |
-| `dark` | Dark user interfaces |
-| `publication` | Journal columns: small type, thin lines, readable in grey |
-| `presentation` | Slides: large type, thick lines |
+| `light` (default) | Papers, documents, reports |
+| `dark` | Screens and dark user interfaces |
+| `publication` | Journal columns: `light` with smaller type and thinner lines |
+| `presentation` | Slides: `light` with large type and thick lines |
 
-## Direction for the default (proposed)
-- Light horizontal grid, no box: left and bottom axis lines only.
-- Title left-aligned and slightly stronger than the labels; tick labels
-  smaller and greyer than the data.
-- Lines of 1.5 pt with round joins; markers with a thin edge in the
-  background colour so that overlaps stay readable.
-- Direct, frameless legend placed where it covers least data.
+## The default look
+The look of ImPlot, as in Akymon's windows, and a light version of it
+(DECISIONS, D-9). [`style/`](style/) holds the target: figures drawn with
+matplotlib, the script, and the two style files with every colour and size.
+
+| Light | Dark |
+|---|---|
+| ![](style/lines_light.png) | ![](style/lines_dark.png) |
+| ![](style/beam_profile_turbo_light.png) | ![](style/beam_profile_turbo_dark.png) |
+| ![](style/spots_light.png) | ![](style/spots_dark.png) |
+| ![](style/bars_light.png) | ![](style/bars_dark.png) |
+| ![](style/polar_surface_light.png) | ![](style/polar_surface_dark.png) |
+
+- A thin grey frame on all four sides and a faint grid in both directions;
+  bars have no grid along their categories, images have none.
+- Title bold, left-aligned; tick labels smaller and greyer than the labels.
+- Lines of 1.5 pt with round joins. A second property (dash, marker shape)
+  goes with colour where curves or points overlap.
+- Legend inside where it covers least data, on a nearly opaque background
+  without a border; below the figure when several panels share it.
+- Read-outs: a small grey name above a large bold value.
 - Text never below 7 pt at the figure's final size.
 
-Exceptions: images keep a full frame and get no grid.
+The beam profile is the reference case for gridspec: an image with both
+cross-sections sharing its axes, and a read-out in the free corner.
 
 ## Colour
-- The cycle works for the common kinds of colour blindness, and
-  neighbouring colours also differ in lightness.
-- Colour maps are perceptually even: `viridis` by default, a diverging map
-  for signed data, a cyclic one for phase. No rainbow map as a default.
-- Text has at least 4.5 : 1 contrast with its background.
+- Six colours, always in this order. They keep the character of ImPlot's
+  "Deep" cycle, which itself puts an orange and a green side by side that
+  look nearly the same to people with red-green colour blindness.
 
-## Choosing the look
-Milestone 1 starts with two or three candidates drawn on the same three
-figures (lines with a legend, a scatter, a 2 x 2 grid). The owner picks one;
-only then are reference images made.
+| | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| light | `4C72B0` | `C96A28` | `2F9E8F` | `7C63B8` | `B83A44` | `C263AC` |
+| dark | `5B8AD0` | `D98243` | `35A897` | `8F78CC` | `C64A4A` | `CC78C4` |
+
+- Checked: neighbours stay distinct with red-green and blue-yellow colour
+  blindness, and every colour has at least 3 : 1 contrast with the
+  background.
+- Colour maps: `viridis` by default, a diverging map for signed data, a
+  cyclic one for phase. `turbo` is available for beam images, where it shows
+  faint rings better; its colours are not evenly spaced.
+- Text has at least 4.5 : 1 contrast with its background.

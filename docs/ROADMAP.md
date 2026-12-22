@@ -11,7 +11,8 @@ CI and on Windows by the owner.
 
 ## 1. First figures
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.
-1. Style candidates; the owner picks one (STYLE_GUIDE).
+1. The `light` and `dark` themes after `docs/style/`; the owner approves
+   the first rendered figures.
 2. Display list: colour, opacity, dashes, clipping, markers, free rotation.
 3. Ticks (linear and log), labels, automatic margins, simple legend.
 4. PNG renderer and the in-memory image; `show()`.
