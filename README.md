@@ -51,5 +51,8 @@ target_link_libraries(my_app PRIVATE CPlotPlot::cplotplot)
 | [ROADMAP](docs/ROADMAP.md) | Milestones and when each is done |
 | [DECISIONS](docs/DECISIONS.md) | What was decided and what is open |
 
-Third-party files: [third_party/README.md](third_party/README.md). The
-library itself has no licence file yet, so all rights are reserved.
+## Licence
+
+CPlotPlot is under the [MIT licence](LICENSE). The bundled font and the test
+framework keep their own licences, listed in
+[third_party/README.md](third_party/README.md).
