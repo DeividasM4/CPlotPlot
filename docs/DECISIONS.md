@@ -31,6 +31,7 @@
 | D-25 | 2026-12-22 | The colour bar belongs to its panel: `ax.colorbar()` | Covers one bar per panel in one short call |
 | D-26 | 2026-12-22 | One grid per figure, with spans and size ratios; panels that share an axis with an equal-scaled panel take its exact width or height | Cross-sections line up with their image without manual sizes |
 | D-27 | 2026-12-22 | A read-out block in the core: small grey names above large bold values | The reference beam profile has it |
+| D-28 | 2026-12-22 | The colour bar as drawn is part of the default look: 10 pt wide, 8 pt from its panel, with the panel's frame, ticks and text sizes | Approved by the owner from rendered figures in both themes |
 
 ## Open (recommendation first)
 
