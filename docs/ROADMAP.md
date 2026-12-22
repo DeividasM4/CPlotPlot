@@ -9,7 +9,7 @@ CI and on Windows by the owner.
 - [x] CI green on Linux
 - [x] Tests pass on the owner's Windows machine
 
-## 1. First figures
+## 1. First figures (done 2026-12-22, tested on Linux and Windows)
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.
 1. The `light` and `dark` themes after `docs/style/`; the owner approves
    the first rendered figures.
