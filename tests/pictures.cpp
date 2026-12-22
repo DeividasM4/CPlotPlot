@@ -340,6 +340,71 @@ Figure hard_cases() {
     return fig;
 }
 
+/// Images that break naive layouts, one per panel.
+Figure hard_images() {
+    using V = std::vector<double>;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Figure fig({.width_mm = 240, .height_mm = 150});
+    AxesGrid g = fig.subplots(3, 4);
+    g[0].set_title("One pixel");
+    g[0].imshow(V{7}, 1, 1);
+    g[1].set_title("All equal");
+    g[1].imshow(V(6, 3.0), 2, 3);
+    g[2].set_title("No usable value");
+    g[2].imshow(V(4, nan), 2, 2);
+    g[3].set_title("Holes");
+    g[3].imshow(V{1, nan, 3, nan, 5, nan, 7, nan, 9}, 3, 3);
+    g[4].set_title("Tiny range");
+    g[4].imshow(V{1.0, 1.0 + 1e-9, 1.0 + 2e-9, 1.0 + 3e-9}, 2, 2);
+    g[5].set_title("Log, 60 decades");
+    g[5].imshow(V{1e-30, 1, 1e10, 1e30}, 2, 2,
+                {.scale = {.scaling = Scaling::Log}});
+    g[6].set_title("Largest numbers");
+    g[6].imshow(V{-1.7e308, 0, 1e308, 1.7e308}, 2, 2);
+    g[7].set_title("Log, nothing above 0");
+    g[7].imshow(V{-1, 0}, 1, 2, {.scale = {.scaling = Scaling::Log}});
+    const V strip = grid_values(30, 400, [](double x, double y) {
+        return std::sin(30 * x) + y;
+    });
+    g[8].set_title("30 x 400, square");
+    g[8].imshow(strip, 30, 400);
+    g[9].set_title("30 x 400, filled");
+    g[9].imshow(strip, 30, 400);
+    g[9].set_aspect(Aspect::Auto);
+    g[10].set_title("400 x 30, square");
+    g[10].imshow(grid_values(400, 30, [](double x, double y) {
+        return std::sin(30 * y) + x;
+    }), 400, 30);
+    g[11].set_title("Zoomed far in");
+    g[11].imshow(V{1, 2, 3, 4}, 2, 2);
+    g[11].set_xlim(0.499, 0.501);
+    g[11].set_ylim(0.501, 0.499);
+    for (std::size_t i = 0; i < g.size(); ++i) g[i].colorbar();
+    return fig;
+}
+
+/// Legends with a title: beside a panel, inside it and below the figure.
+Figure legends() {
+    Figure fig({.width_mm = 200, .height_mm = 80});
+    fig.gridspec(1, 2);
+    for (const int i : {0, 1}) {
+        Axes& ax = fig.subplot({.row = 0, .column = i});
+        for (int k = 1; k <= 4; ++k) {
+            std::vector<double> x, y;
+            for (int n = 0; n <= 100; ++n) {
+                x.push_back(0.01 * n);
+                y.push_back(std::pow(x.back(), k));
+            }
+            ax.plot(x, y, {.label = "n = " + std::to_string(k)});
+        }
+        ax.set_xlabel("x");
+        ax.set_title(i == 0 ? "Beside the panel" : "Inside");
+        ax.legend({.loc = i == 0 ? Loc::OutsideRight : Loc::Best,
+                   .title = "Power"});
+    }
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -367,10 +432,13 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    const auto cases = hard_cases().save(out / "hard_cases.png",
-                                         {.dpi = 180});
-    if (!cases) {
-        std::fprintf(stderr, "%s\n", cases.error().message.c_str());
+    for (const auto& [name, fig] :
+         {std::pair<const char*, Figure (*)()>{"hard_cases.png", hard_cases},
+          {"hard_images.png", hard_images},
+          {"legends.png", legends}}) {
+        const auto saved = fig().save(out / name, {.dpi = 180});
+        if (saved) continue;
+        std::fprintf(stderr, "%s\n", saved.error().message.c_str());
         return 1;
     }
     for (const bool dark : {false, true}) {

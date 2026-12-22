@@ -50,7 +50,9 @@ struct AxisSettings {
 };
 
 struct Axes::Data {
-    int index{0};  ///< Place in the grid.
+    Cell cell;
+    Axes* share_x{nullptr};  ///< May belong to another figure: compare it
+    Axes* share_y{nullptr};  ///< with the figure's panels before use.
     std::vector<Series> series;
     std::vector<ImagePlot> images;
     std::optional<ColorbarOptions> colorbar;
@@ -74,6 +76,7 @@ struct Figure::Data {
     bool bad_grid{false};     ///< Panels from different grids.
     GridOptions share;
     std::vector<std::unique_ptr<Axes>> axes;
+    std::vector<std::pair<Cell, std::vector<Readout>>> readouts;
     std::optional<FigureLegendOptions> legend;
 };
 

@@ -842,3 +842,248 @@ TEST_CASE("imshow: problems are named") {
                   a.colorbar({.ticks = Values{1}, .tick_labels = {"a", "b"}});
               }), "tick labels"));
 }
+
+TEST_CASE("gridspec: size ratios and spans") {
+    Figure f({.width_mm = 160, .height_mm = 120});
+    f.gridspec(2, 3, {.width_ratios = {2, 1, 1}, .height_ratios = {1, 3}});
+    Axes& wide = f.subplot({.row = 0, .column = 0, .column_span = 3});
+    Axes& a = f.subplot({.row = 1, .column = 0});
+    Axes& b = f.subplot({.row = 1, .column = 1, .column_span = 2});
+    CHECK(&f.subplot({.row = 1, .column = 0}) == &a);
+    CHECK(&f.subplot(2, 3, 3) == &a);
+    for (Axes* x : {&wide, &a, &b}) {
+        x->plot(Values{0, 1000}, Values{0, 1});
+        x->set_ylabel("y");
+        x->set_title("T");
+    }
+    const Sheet s = sheet(f);
+    const Rect top = frame(s, 0), left = frame(s, 1), right = frame(s, 2);
+    CHECK(left.height == doctest::Approx(3 * top.height));
+    CHECK(top.x == doctest::Approx(left.x));
+    CHECK(top.x + top.width == doctest::Approx(right.x + right.width));
+    // The span has two columns of half the width and what lies between
+    // them, which is only the gap: no panel starts in the last column.
+    CHECK(right.width == doctest::Approx(left.width + 8 * kPt));
+    check_tidy(s);
+    // subplots() takes the ratios too.
+    Figure g;
+    (void)g.subplots(1, 2, {.width_ratios = {3, 1}});
+    const Sheet t = sheet(g);
+    CHECK(frame(t, 0).width == doctest::Approx(3 * frame(t, 1).width));
+}
+
+TEST_CASE("gridspec: panels take the exact size of an image beside them") {
+    for (const auto& [w, h] : {std::pair{150.0, 80.0}, std::pair{80.0, 150.0},
+                               std::pair{120.0, 120.0}}) {
+        INFO(w, " x ", h);
+        Figure f({.width_mm = w, .height_mm = h});
+        f.gridspec(2, 2, {.width_ratios = {3, 1}, .height_ratios = {1, 3}});
+        Axes& im = f.subplot({.row = 1, .column = 0});
+        im.imshow(kSix, 2, 3, {.extent = Extent{0, 30, 0, 20}});
+        im.set_xticks({0, 15, 30}, {"left", "mid", "right"});
+        im.set_xlabel("x");
+        im.set_ylabel("y");
+        Axes& top = f.subplot({.row = 0, .column = 0}, {.share_x = &im});
+        top.plot(Values{5, 25}, Values{0, 7000});
+        Axes& side = f.subplot({.row = 1, .column = 1}, {.share_y = &im});
+        side.plot(Values{0, 1}, Values{0, 20});
+        f.readout({.row = 0, .column = 1}, {{"Peak", "7 kW"}});
+        const Sheet s = sheet(f);
+        const Rect a = frame(s, 0), b = frame(s, 1), c = frame(s, 2);
+        CHECK(a.width / a.height == doctest::Approx(1.5));
+        CHECK(b.x == doctest::Approx(a.x).epsilon(1e-12));
+        CHECK(b.width == doctest::Approx(a.width).epsilon(1e-12));
+        CHECK(c.y == doctest::Approx(a.y).epsilon(1e-12));
+        CHECK(c.height == doctest::Approx(a.height).epsilon(1e-12));
+        // The limits are the image's: the line starts at 5 of 30.
+        CHECK(paths(s, "line").at(0).start.x ==
+              doctest::Approx(b.x + b.width / 6));
+        // Both have the ticks set on the image, numbers only below it.
+        int named = 0;
+        for (const TextItem& t : texts(s, "number-x")) {
+            named += t.text == "mid" ? 1 : 0;
+        }
+        CHECK(named == 1);
+        int ticks = 0;
+        for (const PathItem& t : paths(s, "tick-x")) {
+            ticks += std::abs(t.start.x - a.x - 0.5 * a.width) < 1e-9 ? 1 : 0;
+        }
+        CHECK(ticks == 2);
+        // y numbers: the image's and those of the panel above it.
+        for (const TextItem& t : texts(s, "number-y")) CHECK(t.at.x < a.x);
+        // The block stands in the middle: as much room left as right.
+        double left = w, right = 0.0;
+        for (const TextItem& t : texts(s)) {
+            left = std::min(left, bounds(t).x);
+            right = std::max(right, bounds(t).x + bounds(t).width);
+        }
+        right = std::max(right, c.x + c.width + 0.4 * kPt);
+        CHECK(left == doctest::Approx(w - right).epsilon(1e-3));
+        check_tidy(s);
+    }
+}
+
+TEST_CASE("readout: names above values, with room for both") {
+    Figure f({.width_mm = 100, .height_mm = 60});
+    f.gridspec(1, 2, {.width_ratios = {20, 1}});
+    f.subplot({.row = 0, .column = 0}).plot(Values{0, 1}, Values{0, 1});
+    f.readout({.row = 0, .column = 1},
+              {{"A long name of a value", "1.25 mm"}, {"Second", "−3"}});
+    const Sheet s = sheet(f);
+    const auto n = texts(s, "readout-name"), v = texts(s, "readout-value");
+    REQUIRE(n.size() == 2);
+    REQUIRE(v.size() == 2);
+    CHECK(n[0].at.x == v[0].at.x);
+    CHECK(v[0].size_mm == doctest::Approx(13 * kPt));
+    CHECK(v[0].weight == FontWeight::Bold);
+    CHECK(n[0].at.y > v[0].at.y);
+    CHECK(v[0].at.y > n[1].at.y);
+    CHECK(n[0].at.x > frame(s).x + frame(s).width);
+    check_tidy(s);  // on the page although its column is narrow
+}
+
+TEST_CASE("legend: a title, and a place beside the panel") {
+    Figure f({.width_mm = 120, .height_mm = 60});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.imshow(kSix, 2, 3);
+    ax.colorbar({.label = "z"});
+    ax.plot(Values{0, 2}, Values{0, 1}, {.label = "first"});
+    ax.plot(Values{0, 2}, Values{1, 0}, {.label = "second"});
+    ax.legend({.loc = Loc::OutsideRight, .title = "Section"});
+    const Sheet s = sheet(f);
+    const TextItem title = texts(s, "legend-title").at(0);
+    const auto labels = texts(s, "legend-label");
+    REQUIRE(labels.size() == 2);
+    CHECK(title.weight == FontWeight::Bold);
+    CHECK(title.at.y > labels[0].at.y);
+    CHECK(labels[0].at.y > labels[1].at.y);
+    // Right of the colour bar and its label, below the top of the frame.
+    const Rect bar_label = bounds(texts(s, "bar-label").at(0));
+    CHECK(title.at.x > bar_label.x + bar_label.width);
+    CHECK(bounds(title).y + bounds(title).height <=
+          frame(s).y + frame(s).height);
+    CHECK(paths(s, "legend").empty());  // no background needed
+    check_tidy(s);
+
+    // Inside, the title is part of the box; below the panels too.
+    ax.legend({.loc = Loc::UpperLeft, .title = "A rather long title"});
+    f.legend({.title = "All"});
+    const Sheet t = sheet(f);
+    const Rect box = rect_of(paths(t, "legend").at(0));
+    const Rect inside = bounds(texts(t, "legend-title").at(0));
+    CHECK(inside.x > box.x);
+    CHECK(inside.x + inside.width < box.x + box.width);
+    CHECK(inside.y + inside.height < box.y + box.height);
+    CHECK(texts(t, "legend-title").at(1).at.y < frame(t).y);
+}
+
+TEST_CASE("gridspec: problems are named") {
+    auto has = [](const std::string& s, const char* part) {
+        INFO(s);
+        CHECK(s.find(part) != std::string::npos);
+    };
+    {
+        Figure f;
+        f.gridspec(2, 2);
+        (void)f.subplot({.row = 0, .column = 0, .column_span = 2});
+        (void)f.subplot({.row = 0, .column = 1});
+        has(problem(f), "row 0, column 1 is used twice");
+    }
+    {
+        Figure f;
+        f.gridspec(2, 2);
+        f.readout({.row = 1, .column = 1, .row_span = 2}, {});
+        has(problem(f), "not inside the grid of 2 rows and 2 columns");
+    }
+    {
+        Figure f;
+        (void)f.subplot({.row = 0, .column = 0});
+        has(problem(f), "gridspec()");
+    }
+    {
+        Figure f;
+        f.gridspec(1, 2, {.width_ratios = {1, 2, 3}});
+        has(problem(f), "width_ratios: 2 values are needed, there are 3");
+    }
+    {
+        Figure f;
+        f.gridspec(2, 1, {.height_ratios = {1, 0}});
+        has(problem(f), "height_ratios must be > 0");
+    }
+    {
+        Figure f, other;
+        f.gridspec(1, 1);
+        (void)f.subplot({}, {.share_x = &other.subplot(1, 1, 0)});
+        has(problem(f), "another figure");
+    }
+    {
+        Figure f;
+        f.gridspec(2, 1);
+        Axes& im = f.subplot({.row = 1});
+        im.imshow(kSix, 2, 3);
+        f.subplot({.row = 0}, {.share_x = &im}).set_xscale(Scale::Log);
+        has(problem(f), "same scale");
+    }
+    {
+        // 500 columns to a row: about 0.2 mm high.
+        Figure f;
+        Axes& ax = f.subplot(1, 1, 0);
+        ax.imshow(Values(500, 1.0), 1, 500);
+        has(problem(f), "Use Aspect::Auto");
+        ax.set_aspect(Aspect::Auto);
+        CHECK(f.to_sheet().has_value());
+    }
+}
+
+TEST_CASE("imshow: a single pixel is number 0") {
+    Figure f;
+    f.subplot(1, 1, 0).imshow(Values{7}, 1, 1);
+    const Sheet s = sheet(f);
+    for (const char* tag : {"number-x", "number-y"}) {
+        REQUIRE(texts(s, tag).size() == 1);
+        CHECK(texts(s, tag)[0].text == "0");
+    }
+}
+
+TEST_CASE("imshow: hard cases stay tidy in every format") {
+    const double inf = std::numeric_limits<double>::infinity();
+    Values wide;
+    for (int i = 0; i < 5000; ++i) wide.push_back(std::sin(0.01 * i));
+    struct Case {
+        const char* name;
+        Values v;
+        int rows, columns;
+        ImageOptions options;
+    };
+    const std::vector<Case> cases{
+        {"one pixel", {7}, 1, 1, {}},
+        {"all equal", {3, 3, 3, 3}, 2, 2, {}},
+        {"zero", {0, 0}, 1, 2, {.cmap = Colormap::Balance}},
+        {"nothing usable", {kNan, inf, -inf, kNan}, 2, 2, {}},
+        {"nothing for a log", {-1, 0}, 1, 2,
+         {.scale = {.scaling = Scaling::Log}}},
+        {"largest numbers", {-1.7e308, 1.7e308}, 1, 2, {}},
+        {"tiny range", {1.0, 1.0 + 1e-12}, 1, 2, {}},
+        {"power of signed data", {-9, 0, 1, 9}, 2, 2,
+         {.cmap = Colormap::Balance, .scale = {.scaling = Scaling::Power}}},
+        {"60 decades", {1e-30, 1e30}, 1, 2,
+         {.scale = {.scaling = Scaling::Log}}},
+        {"very long", wide, 50, 100, {.extent = Extent{0, 1e6, 0, 1e6}}},
+    };
+    for (const Case& c : cases) {
+        INFO(c.name);
+        Figure f({.width_mm = 80, .height_mm = 60});
+        Axes& ax = f.subplot(1, 1, 0);
+        ax.imshow(c.v, c.rows, c.columns, c.options);
+        ax.colorbar({.label = "value"});
+        ax.set_xlabel("x");
+        ax.set_ylabel("y");
+        ax.set_title("Case");
+        const Sheet s = sheet(f);
+        check_tidy(s);
+        CHECK(images(s, "colorbar").size() == 1);
+        CHECK(f.render().has_value());
+        CHECK(f.to_svg().has_value());
+        CHECK(f.to_pdf().has_value());
+    }
+}

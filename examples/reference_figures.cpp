@@ -1,6 +1,7 @@
 /// @file
-/// The two reference figures of docs/style/ that milestone 1 covers: line
-/// plots with a legend, and scatter plots in panels that share their axes.
+/// The reference figures of docs/style/ that the library can draw so far:
+/// line plots with a legend, scatter plots in panels that share their axes,
+/// and an image with its cross-sections and results.
 /// The data are those of docs/style/make_reference.py.
 /// Usage: cplotplot_reference_figures [FOLDER]   (default: this folder)
 
@@ -11,7 +12,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <numbers>
+#include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace cplotplot;
@@ -129,6 +132,81 @@ Figure spots(const Theme& theme) {
     return fig;
 }
 
+/// Bessel function J0 as the mean of cos(x sin t) over half a turn.
+double bessel_j0(double x) {
+    constexpr int kSteps = 128;
+    double sum = 0.0;
+    for (int i = 0; i < kSteps; ++i) {
+        sum += std::cos(x * std::sin(std::numbers::pi * i / kSteps));
+    }
+    return sum / kSteps;
+}
+
+/// An image with both cross-sections and results in the free corner. The
+/// colours show the intensity to a power below 1, so faint rings are
+/// visible; the cross-sections are linear.
+Figure beam_profile(const Theme& theme, Colormap map, double gamma) {
+    constexpr int n = 221;
+    constexpr double half = 420.0, core = 41.73;  // µm
+    const std::vector<double> x = linspace(-half, half, n);
+    std::mt19937 random(1);
+    auto noise = [&random] {  // normal distribution, the same everywhere
+        const double u =
+            (static_cast<double>(random()) + 1.0) / 4294967297.0;
+        const double v = static_cast<double>(random()) / 4294967296.0;
+        return std::sqrt(-2.0 * std::log(u)) *
+               std::cos(2.0 * std::numbers::pi * v);
+    };
+    std::vector<double> intensity;
+    for (const double b : x) {
+        for (const double a : x) {
+            const double r = std::hypot(a, b);
+            const double j = bessel_j0(2.4048 * r / core);
+            intensity.push_back(std::max(
+                j * j * std::exp(-2.0 * r * r / (700.0 * 700.0)) +
+                    0.004 * noise(), 0.0));
+        }
+    }
+    const double peak = *std::max_element(intensity.begin(), intensity.end());
+    std::vector<double> row, column;
+    for (std::size_t i = 0; i < intensity.size(); ++i) {
+        intensity[i] /= peak;
+        if (i / n == n / 2) row.push_back(intensity[i]);
+        if (i % n == n / 2) column.push_back(intensity[i]);
+    }
+
+    Figure fig({.width_mm = 150, .height_mm = 146, .theme = theme});
+    fig.gridspec(2, 2, {.width_ratios = {4, 1.05},
+                        .height_ratios = {1.05, 4}});
+    Axes& image = fig.subplot({.row = 1, .column = 0});
+    image.imshow(intensity, n, n,
+                 {.cmap = map,
+                  .scale = {.scaling = Scaling::Power, .gamma = gamma},
+                  .extent = Extent{-half, half, -half, half},
+                  .origin = Origin::Lower});
+    const std::vector<double> ends{-half, half}, zero{0.0, 0.0};
+    const PlotOptions cut{.color = Color{255, 255, 255, 204},
+                          .line_width_pt = 0.8, .dash = Dash::dash_dot()};
+    image.plot(ends, zero, cut);
+    image.plot(zero, ends, cut);
+    image.set_xlabel("x (µm)");
+    image.set_ylabel("y (µm)");
+
+    Axes& top = fig.subplot({.row = 0, .column = 0}, {.share_x = &image});
+    top.plot(x, row);
+    top.set_ylim(-0.03, 1.05);
+    top.set_yticks({0, 0.5, 1});
+    top.set_ylabel("I(x) / I₀");
+    Axes& side = fig.subplot({.row = 1, .column = 1}, {.share_y = &image});
+    side.plot(column, x);
+    side.set_xlim(-0.03, 1.05);
+    side.set_xticks({0, 0.5, 1});
+    side.set_xlabel("I(y) / I₀");
+    fig.readout({.row = 0, .column = 1}, {{"Central diameter", "83.5 µm"},
+                                          {"Ring period", "54.5 µm"}});
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -136,12 +214,17 @@ int main(int argc, char** argv) {
     for (const bool dark : {false, true}) {
         const Theme theme = dark ? themes::dark() : themes::light();
         const std::string suffix = dark ? "_dark" : "_light";
-        for (const char* ending : {".svg", ".pdf", ".png"}) {
-            const auto a = lines(theme).save(out / ("lines" + suffix + ending));
-            const auto b = spots(theme).save(out / ("spots" + suffix + ending));
-            for (const auto* r : {&a, &b}) {
-                if (*r) continue;
-                std::fprintf(stderr, "%s\n", r->error().message.c_str());
+        const std::pair<const char*, Figure> figures[]{
+            {"lines", lines(theme)},
+            {"spots", spots(theme)},
+            {"beam_profile_turbo", beam_profile(theme, Colormap::Turbo, 0.6)},
+            {"beam_profile_viridis",
+             beam_profile(theme, Colormap::Viridis, 0.5)}};
+        for (const auto& [name, fig] : figures) {
+            for (const char* ending : {".svg", ".pdf", ".png"}) {
+                const auto saved = fig.save(out / (name + suffix + ending));
+                if (saved) continue;
+                std::fprintf(stderr, "%s\n", saved.error().message.c_str());
                 return 1;
             }
         }

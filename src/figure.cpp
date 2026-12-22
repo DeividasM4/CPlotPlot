@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace cplotplot {
 
@@ -103,6 +104,32 @@ Figure::~Figure() = default;
 Figure::Figure(Figure&&) noexcept = default;
 Figure& Figure::operator=(Figure&&) noexcept = default;
 
+void Figure::gridspec(int rows, int columns, const GridOptions& options) {
+    if (data_->rows != 0 && (rows != data_->rows ||
+                             columns != data_->columns)) {
+        data_->bad_grid = true;
+    }
+    data_->rows = rows;
+    data_->columns = columns;
+    data_->share = options;
+    if (rows < 1 || columns < 1) data_->bad_grid = true;
+}
+
+Axes& Figure::subplot(const Cell& cell, const SubplotOptions& options) {
+    Axes* found = nullptr;
+    for (const auto& a : data_->axes) {
+        if (a->data_->cell == cell) found = a.get();
+    }
+    if (found == nullptr) {
+        data_->axes.push_back(std::unique_ptr<Axes>(new Axes));
+        found = data_->axes.back().get();
+        found->data_->cell = cell;
+    }
+    if (options.share_x != nullptr) found->data_->share_x = options.share_x;
+    if (options.share_y != nullptr) found->data_->share_y = options.share_y;
+    return *found;
+}
+
 Axes& Figure::subplot(int rows, int columns, int index) {
     if (data_->rows == 0) {
         data_->rows = rows;
@@ -111,13 +138,13 @@ Axes& Figure::subplot(int rows, int columns, int index) {
     if (rows != data_->rows || columns != data_->columns || rows < 1 ||
         columns < 1 || index < 0 || index >= rows * columns) {
         data_->bad_grid = true;
+        return subplot(Cell{.row = -1, .column = index});
     }
-    for (const auto& a : data_->axes) {
-        if (a->data_->index == index) return *a;
-    }
-    data_->axes.push_back(std::unique_ptr<Axes>(new Axes));
-    data_->axes.back()->data_->index = index;
-    return *data_->axes.back();
+    return subplot(Cell{.row = index / columns, .column = index % columns});
+}
+
+void Figure::readout(const Cell& cell, std::vector<Readout> values) {
+    data_->readouts.emplace_back(cell, std::move(values));
 }
 
 AxesGrid Figure::subplots(int rows, int columns, const GridOptions& options) {

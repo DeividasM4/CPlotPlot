@@ -73,6 +73,8 @@ struct Theme {
     double label_size_pt{9.0};   ///< Axis labels.
     double tick_size_pt{8.0};    ///< Numbers on the axes.
     double legend_size_pt{8.0};  ///< Legend text.
+    double readout_name_size_pt{8.0};    ///< Names in a read-out.
+    double readout_value_size_pt{13.0};  ///< Values in a read-out (bold).
 
     double line_width_pt{1.5};         ///< Plotted lines.
     double marker_size_pt{4.5};        ///< Width of a marker.

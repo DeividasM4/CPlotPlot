@@ -107,6 +107,7 @@ enum class Loc : std::uint8_t {
     Best,  ///< The place where it covers least data.
     UpperRight, UpperLeft, LowerLeft, LowerRight, CenterRight, CenterLeft,
     UpperCenter, LowerCenter, Center,
+    OutsideRight,  ///< Beside the axes, which get narrower for it.
 };
 
 /// Options of Axes::legend().
@@ -116,6 +117,7 @@ struct LegendOptions {
     double marker_scale{1.0};  ///< Marker size relative to the plot.
     /// Entries written by hand; empty: every series with a label.
     std::vector<LegendEntry> entries{};
+    std::string title{};  ///< A line above the entries.
 };
 
 /// Options of Figure::legend(), the legend below all panels.
@@ -125,6 +127,7 @@ struct FigureLegendOptions {
     /// Entries written by hand; empty: every series with a label. A label
     /// with the same look in several panels is listed once.
     std::vector<LegendEntry> entries{};
+    std::string title{};  ///< A line above the entries.
 };
 
 /// How values are placed along an axis.
@@ -251,12 +254,45 @@ private:
     int columns_{1};
 };
 
-/// Options of Figure::subplots().
+/// Options of Figure::subplots() and Figure::gridspec().
 struct GridOptions {
     /// One set of x limits for all panels; numbers only below the lowest.
     bool share_x{false};
     /// One set of y limits for all panels; numbers only at the left.
     bool share_y{false};
+    /// Widths of the columns relative to each other, one per column; empty:
+    /// all equal. They apply to the plotting areas, without labels.
+    std::vector<double> width_ratios{};
+    /// Heights of the rows relative to each other, from the top.
+    std::vector<double> height_ratios{};
+};
+
+/// A place in the grid of a figure: one cell, or several side by side.
+struct Cell {
+    int row{0};          ///< First row, 0 at the top.
+    int column{0};       ///< First column, 0 at the left.
+    int row_span{1};     ///< Rows covered.
+    int column_span{1};  ///< Columns covered.
+
+    /// Memberwise equality.
+    friend bool operator==(const Cell&, const Cell&) = default;
+};
+
+/// Options of Figure::subplot() for a cell.
+///
+/// Panels that share an axis have one set of limits and ticks on it, and
+/// numbers only on the lowest or leftmost of them. A panel above or below
+/// an equally scaled one, such as an image, with which it shares x is
+/// exactly as wide as that one; likewise beside it with y.
+struct SubplotOptions {
+    Axes* share_x{nullptr};  ///< A panel of the same figure.
+    Axes* share_y{nullptr};  ///< A panel of the same figure.
+};
+
+/// A result to read off: a small name above a large value.
+struct Readout {
+    std::string name{};   ///< Such as "Central diameter".
+    std::string value{};  ///< Such as "83.5 µm".
 };
 
 /// Options of a figure.
@@ -291,6 +327,22 @@ public:
     /// @param index   Place, row by row from the top left, from 0.
     /// @return The panel.
     Axes& subplot(int rows, int columns, int index);
+    /// Set the grid for panels of different sizes; subplot() and readout()
+    /// then fill its cells. A cell may stay empty.
+    /// @param rows    Rows, >= 1.
+    /// @param columns Columns, >= 1.
+    /// @param options Size ratios; share_x and share_y apply to all panels.
+    void gridspec(int rows, int columns, const GridOptions& options = {});
+    /// The panel in one or more cells of the grid set by gridspec(); made
+    /// on the first call.
+    /// @param cell    The place.
+    /// @param options Panels to share axes with.
+    /// @return The panel.
+    Axes& subplot(const Cell& cell, const SubplotOptions& options = {});
+    /// Write results into a free cell of the grid.
+    /// @param cell   The place.
+    /// @param values Names and values, from the top.
+    void readout(const Cell& cell, std::vector<Readout> values);
     /// Make all panels of a grid.
     /// @param rows    Rows, >= 1.
     /// @param columns Columns, >= 1.
