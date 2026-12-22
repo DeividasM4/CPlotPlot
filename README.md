@@ -26,6 +26,14 @@ auto saved = fig.save("mtf.pdf");
     cmake --build build --config Release
     ctest --test-dir build -C Release --output-on-failure
 
+To test on Windows, in PowerShell with Visual Studio 2022:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCPLOTPLOT_WERROR=ON
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
 As part of another CMake project:
 
 ```cmake
@@ -43,5 +51,8 @@ target_link_libraries(my_app PRIVATE CPlotPlot::cplotplot)
 | [ROADMAP](docs/ROADMAP.md) | Milestones and when each is done |
 | [DECISIONS](docs/DECISIONS.md) | What was decided and what is open |
 
-Third-party files: [third_party/README.md](third_party/README.md). The
-library itself has no licence file yet, so all rights are reserved.
+## Licence
+
+CPlotPlot is under the [MIT licence](LICENSE). The bundled font and the test
+framework keep their own licences, listed in
+[third_party/README.md](third_party/README.md).

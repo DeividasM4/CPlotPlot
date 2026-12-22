@@ -29,11 +29,15 @@ cplotplot_embed_font(DejaVuSans-Bold kDejaVuSansBoldTtf
     e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724)
 
 add_library(cplotplot STATIC
-    src/base.cpp src/font.cpp src/glyph_outline.cpp src/pdf.cpp src/sheet.cpp src/svg.cpp
-    src/writer_common.cpp ${_font_cpp})
+    src/base.cpp src/deflate.cpp src/font.cpp src/font_subset.cpp
+    src/glyph_outline.cpp src/pdf.cpp src/png.cpp src/raster.cpp
+    src/sheet.cpp src/svg.cpp src/writer_common.cpp ${_font_cpp})
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)
 target_compile_features(cplotplot PUBLIC cxx_std_20)
 target_include_directories(cplotplot PUBLIC "${PROJECT_SOURCE_DIR}/include")
+# miniz is compiled into src/deflate.cpp under other names.
+target_include_directories(cplotplot SYSTEM PRIVATE
+    "${PROJECT_SOURCE_DIR}/third_party/miniz")
 target_compile_definitions(cplotplot PRIVATE
     CPLOTPLOT_VERSION="${PROJECT_VERSION}")
 set_target_properties(cplotplot PROPERTIES
@@ -54,6 +58,11 @@ function(cplotplot_warnings target)
     endif()
 endfunction()
 cplotplot_warnings(cplotplot)
+# Same bytes from every compiler: a multiplication and an addition are not
+# merged into one rounding (MSVC does not do it in its default mode).
+if(NOT MSVC)
+    target_compile_options(cplotplot PRIVATE -ffp-contract=off)
+endif()
 
 if(CPLOTPLOT_BUILD_TESTS)
     enable_testing()

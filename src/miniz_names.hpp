@@ -1,0 +1,54 @@
+#pragma once
+/// @file
+/// New names for every public function of miniz 3.1.2. Not installed.
+///
+/// The list is the output of `nm -g` for miniz.c built with the settings of
+/// deflate.cpp.
+
+#define miniz_def_alloc_func cplotplot_miniz_def_alloc_func
+#define miniz_def_free_func cplotplot_miniz_def_free_func
+#define miniz_def_realloc_func cplotplot_miniz_def_realloc_func
+#define mz_adler32 cplotplot_mz_adler32
+#define mz_compress cplotplot_mz_compress
+#define mz_compress2 cplotplot_mz_compress2
+#define mz_compressBound cplotplot_mz_compressBound
+#define mz_crc32 cplotplot_mz_crc32
+#define mz_deflate cplotplot_mz_deflate
+#define mz_deflateBound cplotplot_mz_deflateBound
+#define mz_deflateEnd cplotplot_mz_deflateEnd
+#define mz_deflateInit cplotplot_mz_deflateInit
+#define mz_deflateInit2 cplotplot_mz_deflateInit2
+#define mz_deflateReset cplotplot_mz_deflateReset
+#define mz_error cplotplot_mz_error
+#define mz_free cplotplot_mz_free
+#define mz_inflate cplotplot_mz_inflate
+#define mz_inflateEnd cplotplot_mz_inflateEnd
+#define mz_inflateInit cplotplot_mz_inflateInit
+#define mz_inflateInit2 cplotplot_mz_inflateInit2
+#define mz_inflateReset cplotplot_mz_inflateReset
+#define mz_uncompress cplotplot_mz_uncompress
+#define mz_uncompress2 cplotplot_mz_uncompress2
+#define mz_version cplotplot_mz_version
+#define tdefl_compress cplotplot_tdefl_compress
+#define tdefl_compress_buffer cplotplot_tdefl_compress_buffer
+#define tdefl_compress_mem_to_heap cplotplot_tdefl_compress_mem_to_heap
+#define tdefl_compress_mem_to_mem cplotplot_tdefl_compress_mem_to_mem
+#define tdefl_compress_mem_to_output cplotplot_tdefl_compress_mem_to_output
+#define tdefl_compressor_alloc cplotplot_tdefl_compressor_alloc
+#define tdefl_compressor_free cplotplot_tdefl_compressor_free
+#define tdefl_create_comp_flags_from_zip_params \
+    cplotplot_tdefl_create_comp_flags_from_zip_params
+#define tdefl_get_adler32 cplotplot_tdefl_get_adler32
+#define tdefl_get_prev_return_status cplotplot_tdefl_get_prev_return_status
+#define tdefl_init cplotplot_tdefl_init
+#define tdefl_write_image_to_png_file_in_memory \
+    cplotplot_tdefl_write_image_to_png_file_in_memory
+#define tdefl_write_image_to_png_file_in_memory_ex \
+    cplotplot_tdefl_write_image_to_png_file_in_memory_ex
+#define tinfl_decompress cplotplot_tinfl_decompress
+#define tinfl_decompress_mem_to_callback \
+    cplotplot_tinfl_decompress_mem_to_callback
+#define tinfl_decompress_mem_to_heap cplotplot_tinfl_decompress_mem_to_heap
+#define tinfl_decompress_mem_to_mem cplotplot_tinfl_decompress_mem_to_mem
+#define tinfl_decompressor_alloc cplotplot_tinfl_decompressor_alloc
+#define tinfl_decompressor_free cplotplot_tinfl_decompressor_free
