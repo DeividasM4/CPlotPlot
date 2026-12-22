@@ -206,6 +206,33 @@ TEST_CASE("image: line areas for caps, joins and dashes") {
           doctest::Approx(kPi * 20.0).epsilon(2e-3));
 }
 
+TEST_CASE("image: many overlapping sides give the same pixels as few") {
+    // 400 slanted strokes in one path (the dense method) over the same
+    // area as a few drawn one by one cannot be compared directly, so use a
+    // zigzag that covers a solid block: every pixel well inside is full,
+    // everything outside is empty.
+    PathItem p;
+    p.stroke = Stroke{.width_mm = 1.0};
+    p.start = {10, 10};
+    for (int i = 1; i <= 800; ++i) {
+        p.line_to({10 + 0.025 * i, i % 2 == 0 ? 10.0 : 30.0});
+    }
+    Sheet s{40, 40, {}};
+    s.items.emplace_back(p);
+    const Image im = draw(s, 254);
+    bool full = true, empty = true;
+    for (int y = 0; y < 400; ++y) {
+        for (int x = 0; x < 400; ++x) {
+            const bool in = x > 100 && x < 299 && y > 100 && y < 299;
+            const bool out = x < 94 || x > 305 || y < 94 || y > 305;
+            if (in) full = full && im.at(x, y).a == 255;
+            if (out) empty = empty && im.at(x, y).a == 0;
+        }
+    }
+    CHECK(full);
+    CHECK(empty);
+}
+
 TEST_CASE("image: clipping cuts at the exact edge") {
     Sheet s{10, 10, {}};
     PathItem p = box(0, 0, 10, 10, {});

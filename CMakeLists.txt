@@ -4,6 +4,7 @@ project(CPlotPlot VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(CPLOTPLOT_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
+option(CPLOTPLOT_BUILD_EXAMPLES "Build the examples" ${PROJECT_IS_TOP_LEVEL})
 option(CPLOTPLOT_WERROR "Treat compiler warnings as errors" OFF)
 
 # The fonts are compiled in, so nothing is looked up at run time.
@@ -29,9 +30,12 @@ cplotplot_embed_font(DejaVuSans-Bold kDejaVuSansBoldTtf
     e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724)
 
 add_library(cplotplot STATIC
-    src/base.cpp src/deflate.cpp src/font.cpp src/font_subset.cpp
-    src/glyph_outline.cpp src/pdf.cpp src/png.cpp src/raster.cpp
-    src/sheet.cpp src/svg.cpp src/writer_common.cpp ${_font_cpp})
+    src/base.cpp src/curve.cpp src/deflate.cpp src/figure.cpp
+    src/font.cpp src/font_subset.cpp
+    src/glyph_outline.cpp src/layout.cpp src/pdf.cpp src/png.cpp
+    src/raster.cpp
+    src/sheet.cpp src/show.cpp src/svg.cpp src/theme.cpp src/ticks.cpp
+    src/writer_common.cpp ${_font_cpp})
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)
 target_compile_features(cplotplot PUBLIC cxx_std_20)
 target_include_directories(cplotplot PUBLIC "${PROJECT_SOURCE_DIR}/include")
@@ -67,4 +71,8 @@ endif()
 if(CPLOTPLOT_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+if(CPLOTPLOT_BUILD_EXAMPLES)
+    add_subdirectory(examples)
 endif()

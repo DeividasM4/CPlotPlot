@@ -1,0 +1,185 @@
+#include <cplotplot/figure.hpp>
+
+#include <cplotplot/error.hpp>
+
+#include "figure_data.hpp"
+#include "layout.hpp"
+#include "show.hpp"
+#include "writer_common.hpp"
+
+#include <algorithm>
+#include <fstream>
+#include <system_error>
+
+namespace cplotplot {
+
+namespace {
+
+std::vector<double> copy(std::span<const double> v) {
+    return {v.begin(), v.end()};
+}
+
+/// The path as UTF-8 for a message.
+std::string name(const std::filesystem::path& p) {
+    const std::u8string s = p.u8string();
+    return {s.begin(), s.end()};
+}
+
+Expected<void> write_file(const std::filesystem::path& path,
+                          const std::string& bytes) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (f) f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    f.close();
+    if (!f) {
+        return unexpected(Error{code::kIoFailed,
+                                "cannot write the file " + name(path)});
+    }
+    return {};
+}
+
+Expected<std::string> png_bytes(const Figure& figure,
+                                const SaveOptions& options) {
+    const Expected<Image> image = figure.render(options);
+    if (!image) return unexpected(image.error());
+    return write_png(*image, options.dpi);
+}
+
+}  // namespace
+
+Axes::Axes() : data_(std::make_unique<Data>()) {}
+Axes::~Axes() = default;
+
+void Axes::plot(std::span<const double> x, std::span<const double> y,
+                const PlotOptions& o) {
+    data_->series.push_back({copy(x), copy(y), o.label, o.color,
+                             o.line_width_pt, o.dash, o.marker,
+                             o.marker_size_pt, o.opacity, true});
+}
+
+void Axes::scatter(std::span<const double> x, std::span<const double> y,
+                   const ScatterOptions& o) {
+    data_->series.push_back({copy(x), copy(y), o.label, o.color, {}, {},
+                             o.marker, o.marker_size_pt, o.opacity, false});
+}
+
+void Axes::set_xlim(double first, double last) {
+    data_->x.limits.emplace(first, last);
+}
+void Axes::set_ylim(double first, double last) {
+    data_->y.limits.emplace(first, last);
+}
+void Axes::set_xscale(Scale scale) { data_->x.scale = scale; }
+void Axes::set_yscale(Scale scale) { data_->y.scale = scale; }
+void Axes::set_xticks(std::vector<double> values,
+                      std::vector<std::string> labels) {
+    data_->x.ticks = std::move(values);
+    data_->x.tick_labels = std::move(labels);
+}
+void Axes::set_yticks(std::vector<double> values,
+                      std::vector<std::string> labels) {
+    data_->y.ticks = std::move(values);
+    data_->y.tick_labels = std::move(labels);
+}
+void Axes::set_xlabel(std::string text) { data_->x.label = std::move(text); }
+void Axes::set_ylabel(std::string text) { data_->y.label = std::move(text); }
+void Axes::set_title(std::string text) { data_->title = std::move(text); }
+void Axes::set_aspect(Aspect aspect) { data_->aspect = aspect; }
+void Axes::grid(bool visible) { data_->grid = visible; }
+void Axes::legend(const LegendOptions& options) { data_->legend = options; }
+
+Figure::Figure(FigureOptions options) : data_(std::make_unique<Data>()) {
+    data_->options = std::move(options);
+}
+Figure::~Figure() = default;
+Figure::Figure(Figure&&) noexcept = default;
+Figure& Figure::operator=(Figure&&) noexcept = default;
+
+Axes& Figure::subplot(int rows, int columns, int index) {
+    if (data_->rows == 0) {
+        data_->rows = rows;
+        data_->columns = columns;
+    }
+    if (rows != data_->rows || columns != data_->columns || rows < 1 ||
+        columns < 1 || index < 0 || index >= rows * columns) {
+        data_->bad_grid = true;
+    }
+    for (const auto& a : data_->axes) {
+        if (a->data_->index == index) return *a;
+    }
+    data_->axes.push_back(std::unique_ptr<Axes>(new Axes));
+    data_->axes.back()->data_->index = index;
+    return *data_->axes.back();
+}
+
+AxesGrid Figure::subplots(int rows, int columns, const GridOptions& options) {
+    data_->share = options;
+    AxesGrid grid;
+    grid.columns_ = std::max(columns, 1);
+    const int n = std::max(rows, 1) * grid.columns_;
+    for (int i = 0; i < n; ++i) {
+        grid.axes_.push_back(&subplot(rows, columns, i));
+    }
+    return grid;
+}
+
+void Figure::legend(const FigureLegendOptions& options) {
+    data_->legend = options;
+}
+
+Expected<Sheet> Figure::to_sheet() const { return FigureLayout::run(*this); }
+
+Expected<std::string> Figure::to_svg(const SaveOptions& options) const {
+    const Expected<Sheet> sheet = to_sheet();
+    if (!sheet) return unexpected(sheet.error());
+    return write_svg(*sheet, {.text = options.svg_text});
+}
+
+Expected<Image> Figure::render(const SaveOptions& options) const {
+    const Expected<Sheet> sheet = to_sheet();
+    if (!sheet) return unexpected(sheet.error());
+    return render_image(*sheet, options.dpi);
+}
+
+Expected<void> Figure::save(const std::filesystem::path& path,
+                            const SaveOptions& options) const {
+    std::string ending = name(path.extension());
+    for (char& c : ending) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (ending != ".svg" && ending != ".png") {
+        return unexpected(Error{
+            code::kFormatUnsupported,
+            ending == ".pdf"
+                ? "figures cannot be saved as PDF yet; use .svg or .png"
+                : "the file name must end in .svg or .png: " + name(path)});
+    }
+    const Expected<std::string> bytes =
+        ending == ".svg" ? to_svg(options) : png_bytes(*this, options);
+    if (!bytes) return unexpected(bytes.error());
+    return write_file(path, *bytes);
+}
+
+Expected<void> Figure::show(const SaveOptions& options) const {
+    const Expected<std::string> bytes = png_bytes(*this, options);
+    if (!bytes) return unexpected(bytes.error());
+    std::error_code ec;
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path(ec);
+    if (ec) {
+        return unexpected(Error{code::kIoFailed,
+                                "there is no temporary folder"});
+    }
+    // Named after its content: the same figure uses the same file.
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string file = "cplotplot-";
+    const auto digest = detail::sha256(*bytes);
+    for (std::size_t i = 0; i < 8; ++i) {
+        file.push_back(kHex[digest[i] >> 4]);
+        file.push_back(kHex[digest[i] & 0xFu]);
+    }
+    const std::filesystem::path path = folder / (file + ".png");
+    if (Expected<void> ok = write_file(path, *bytes); !ok) return ok;
+    return detail::open_in_viewer(path);
+}
+
+}  // namespace cplotplot

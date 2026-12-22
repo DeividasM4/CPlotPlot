@@ -1,6 +1,7 @@
 #include <cplotplot/error.hpp>
 #include <cplotplot/image.hpp>
 
+#include "curve.hpp"
 #include "glyph_outline.hpp"
 #include "writer_common.hpp"
 
@@ -133,11 +134,12 @@ public:
             for (; line < (row + 1) * kLines; ++line) {
                 while (next < edges_.size() && edges_[next].first == line) {
                     active_.push_back(edges_[next++]);
+                    active_.back().start();
                 }
                 std::erase_if(active_, [line](const Edge& e) {
                     return e.last <= line;
                 });
-                any = sample(line) || any;
+                any = sample() || any;
                 if (active_.empty() && next == edges_.size()) {
                     line = (row + 1) * kLines;
                     break;
@@ -154,13 +156,52 @@ private:
         std::int64_t x0, y0, x1, y1;
         std::int64_t first, last;
         int winding;
+        /// Position on the current sample line as x + rest / (y1 - y0), and
+        /// its change from one line to the next in the same form.
+        std::int64_t x{0}, rest{0}, step{0}, step_rest{0};
+
+        void start() {
+            const std::int64_t dy = y1 - y0;
+            const std::int64_t y = first * kLineStep + kLineStep / 2;
+            const std::int64_t way = (x1 - x0) * (y - y0);
+            x = x0 + floor_div(way, dy);
+            rest = way - floor_div(way, dy) * dy;
+            step = floor_div((x1 - x0) * kLineStep, dy);
+            step_rest = (x1 - x0) * kLineStep - step * dy;
+        }
+        void advance() {
+            x += step;
+            rest += step_rest;
+            if (rest >= y1 - y0) {
+                rest -= y1 - y0;
+                ++x;
+            }
+        }
     };
     struct Crossing {
         std::int64_t x;
         int winding;
     };
 
+    /// Crossings of one pixel column, as a linked list in links_.
+    struct Column {
+        int head{-1};  ///< First link, or -1.
+        int sum{0};    ///< Sum of the windings.
+        int down{0};   ///< Number of negative ones.
+    };
+    struct Link {
+        Crossing crossing;
+        int next;
+    };
+    /// Sides on one sample line from which sample_dense() is faster.
+    static constexpr std::size_t kDense = 256;
+
     int w_, h_;
+    std::vector<Column> columns_;
+    std::vector<Link> links_;
+    bool any_{false};         ///< the sample line covered something
+    int winding_{0};          ///< winding number so far
+    std::int64_t start_{0};   ///< where it left zero
     Image image_;
     std::int64_t clip_x0_{0}, clip_y0_{0}, clip_x1_{0}, clip_y1_{0};
     std::vector<Edge> edges_, active_;
@@ -195,29 +236,69 @@ private:
         if (e.first < e.last) edges_.push_back(e);
     }
 
-    /// Add the covered stretches of one sample line; false when none.
-    bool sample(std::int64_t line) {
+    /// Add the covered stretches of the next sample line; false when none.
+    bool sample() {
         if (active_.empty()) return false;
-        const std::int64_t y = line * kLineStep + kLineStep / 2;
-        crossings_.clear();
-        for (const Edge& e : active_) {
-            crossings_.push_back(
-                {e.x0 + floor_div((e.x1 - e.x0) * (y - e.y0), e.y1 - e.y0),
-                 e.winding});
+        any_ = false;
+        winding_ = 0;
+        if (active_.size() > kDense) {
+            sample_dense();
+            return any_;
         }
+        crossings_.clear();
+        for (Edge& e : active_) {
+            crossings_.push_back({e.x, e.winding});
+            e.advance();
+        }
+        cross_all();
+        return any_;
+    }
+
+    /// Follow the winding number over the collected crossings.
+    void cross_all() {
         std::sort(crossings_.begin(), crossings_.end(),
                   [](const Crossing& a, const Crossing& b) {
                       return a.x < b.x;
                   });
-        bool any = false;
-        int winding = 0;
-        std::int64_t start = 0;
         for (const Crossing& c : crossings_) {
-            if (winding == 0) start = c.x;
-            winding += c.winding;
-            if (winding == 0) any = span(start, c.x) || any;
+            if (winding_ == 0) start_ = c.x;
+            winding_ += c.winding;
+            if (winding_ == 0) any_ = span(start_, c.x) || any_;
         }
-        return any;
+    }
+
+    /// The same result without sorting everything, for noise drawn as a
+    /// line, where tens of thousands of sides cross a sample line: where
+    /// the winding number stays above zero through a whole pixel, the
+    /// order of the crossings inside it does not matter.
+    void sample_dense() {
+        columns_.resize(static_cast<std::size_t>(w_) + 1);
+        links_.resize(active_.size());
+        for (std::size_t i = 0; i < active_.size(); ++i) {
+            Edge& e = active_[i];
+            const std::int64_t x = std::clamp(e.x, clip_x0_, clip_x1_);
+            Column& c = columns_[static_cast<std::size_t>(x / kGrid)];
+            links_[i] = {{x, e.winding}, c.head};
+            c.head = static_cast<int>(i);
+            c.sum += e.winding;
+            if (e.winding < 0) ++c.down;
+            e.advance();
+        }
+        for (Column& c : columns_) {
+            if (c.head < 0) continue;
+            if (winding_ > c.down) {
+                winding_ += c.sum;
+            } else {
+                crossings_.clear();
+                for (int i = c.head; i >= 0;) {
+                    const Link& l = links_[static_cast<std::size_t>(i)];
+                    crossings_.push_back(l.crossing);
+                    i = l.next;
+                }
+                cross_all();
+            }
+            c = {};
+        }
     }
 
     bool span(std::int64_t a, std::int64_t b) {
@@ -304,6 +385,17 @@ public:
             // A line without length shows only with round ends.
             if (p.size() == 1 && cap_ == LineCap::Round) disc(p[0]);
             return;
+        }
+        if (dash.empty() && !line.closed && p.size() > 2000) {
+            // Noise with many points per pixel would take very long. Where
+            // it is that dense, half a pixel sideways cannot be seen.
+            const auto [left, right] = std::minmax_element(
+                p.begin(), p.end(),
+                [](Point a, Point b) { return a.x < b.x; });
+            if (static_cast<double>(p.size()) >
+                8.0 * (right->x - left->x)) {
+                p = detail::thin_columns(p, 0.5);
+            }
         }
         if (dash.empty()) {
             solid(p, line.closed && p.size() > 2);

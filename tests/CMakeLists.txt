@@ -1,6 +1,6 @@
 # Threads: pdf_test writes from several threads at once.
 find_package(Threads REQUIRED)
-foreach(_t sheet font font_subset image pdf svg)
+foreach(_t sheet figure font font_subset image pdf svg ticks)
     add_executable(cplotplot_test_${_t} ${_t}_test.cpp main.cpp)
     target_link_libraries(cplotplot_test_${_t} PRIVATE
         CPlotPlot::cplotplot Threads::Threads)

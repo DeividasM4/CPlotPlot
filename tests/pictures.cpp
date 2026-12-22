@@ -2,12 +2,13 @@
 /// Draws the pictures people look at while the library is developed.
 /// Usage: cplotplot_pictures [FOLDER]   (default: the current folder)
 
-#include <cplotplot/image.hpp>
-#include <cplotplot/svg.hpp>
+#include <cplotplot/cplotplot.hpp>
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,58 @@ Sheet test_card() {
     return s;
 }
 
+/// Data that break naive layouts, one per panel.
+Figure hard_cases() {
+    using V = std::vector<double>;
+    Figure fig({.width_mm = 240, .height_mm = 150});
+    AxesGrid g = fig.subplots(3, 4);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    V x, decay, noise, gap;
+    unsigned seed = 1;
+    for (int i = 0; i < 2000; ++i) {
+        seed = seed * 1103515245u + 12345u;
+        x.push_back(0.01 * i);
+        decay.push_back(std::exp(-x.back()));
+        noise.push_back((seed >> 16) % 1000 / 1000.0 + 0.1 * x.back());
+        gap.push_back(i / 250 % 2 == 0 ? std::sin(x.back()) : nan);
+    }
+    g[0].set_title("No data");
+    g[1].set_title("One point");
+    g[1].scatter(V{3}, V{7});
+    g[2].set_title("Tiny range");
+    g[2].plot(V{0, 1, 2}, V{1.0, 1.0 + 3e-9, 1.0 + 1e-9});
+    g[3].set_title("Huge offsets");
+    g[3].plot(V{1e9, 1e9 + 1, 1e9 + 2}, V{-2.5e7, -2.5e7 + 1, -2.5e7 + 5});
+    g[3].set_xlabel("a label");
+    g[4].set_title("Large numbers");
+    g[4].plot(V{0, 1e6, 2e6}, V{0, 4e12, 3e12});
+    g[5].set_title("Log y");
+    g[5].plot(x, decay);
+    g[5].set_yscale(Scale::Log);
+    g[6].set_title("Log-log, narrow");
+    g[6].plot(V{2, 5, 9}, V{3, 20, 45}, {.marker = Marker::Diamond});
+    g[6].set_xscale(Scale::Log);
+    g[6].set_yscale(Scale::Log);
+    g[7].set_title("Log, 60 decades");
+    g[7].plot(V{1, 2, 3}, V{1e-30, 1, 1e30}, {.marker = Marker::Cross});
+    g[7].set_yscale(Scale::Log);
+    g[8].set_title("Gaps");
+    g[8].plot(x, gap, {.label = "with NaN"});
+    g[8].legend();
+    g[9].set_title("Noise, legend placed");
+    g[9].plot(x, noise, {.label = "noise", .line_width_pt = 0.7});
+    g[9].legend();
+    g[10].set_title("Constant, reversed x");
+    g[10].plot(V{0, 1}, V{5, 5}, {.dash = Dash::dash_dot()});
+    g[10].set_xlim(1, 0);
+    g[11].set_title("Own ticks, equal");
+    g[11].plot(V{0, 1, 1, 0, 0}, V{0, 0, 1, 1, 0},
+               {.marker = Marker::Plus, .marker_size_pt = 8});
+    g[11].set_xticks({0, 0.5, 1}, {"left", "middle", "right"});
+    g[11].set_aspect(Aspect::Equal);
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -144,6 +197,12 @@ int main(int argc, char** argv) {
     if (!png || !write(out / "test_card.svg", *svg) ||
         !write(out / "test_card.png", *png)) {
         std::fprintf(stderr, "cannot write to %s\n", out.string().c_str());
+        return 1;
+    }
+    const auto cases = hard_cases().save(out / "hard_cases.png",
+                                         {.dpi = 180});
+    if (!cases) {
+        std::fprintf(stderr, "%s\n", cases.error().message.c_str());
         return 1;
     }
     return 0;

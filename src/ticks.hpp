@@ -1,0 +1,47 @@
+#pragma once
+/// @file
+/// Where the ticks of an axis go and what is written at them. Not
+/// installed.
+
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace cplotplot::detail {
+
+/// Ticks of one axis, in ascending order.
+struct Ticks {
+    std::vector<double> at;           ///< Values with a number.
+    std::vector<std::string> labels;  ///< Their texts.
+    std::vector<double> minor;        ///< Values without a number (log).
+    /// What the numbers leave out, e.g. "×10⁶" or "+2.5×10⁹"; often empty.
+    std::string note;
+};
+
+/// 10^n, correctly rounded.
+/// @param n Exponent, -307 .. 308.
+/// @return The power.
+[[nodiscard]] double power_of_ten(int n);
+
+/// Ticks at multiples of 1, 2, 2.5 or 5 times a power of ten.
+/// @param low       Lower limit (finite).
+/// @param high      Upper limit, > low.
+/// @param intervals Largest number of steps that would fill the range.
+/// @return The ticks inside the limits.
+[[nodiscard]] Ticks linear_ticks(double low, double high, int intervals);
+
+/// Ticks for a log axis: powers of ten, with 2 .. 9 between them as minor
+/// ticks; 1, 2, 5 steps when the range holds fewer than two powers.
+/// @param low       Lower limit, > 0.
+/// @param high      Upper limit, > low.
+/// @param intervals Largest number of steps.
+/// @return The ticks inside the limits.
+[[nodiscard]] Ticks log_ticks(double low, double high, int intervals);
+
+/// Labels for ticks set by the user.
+/// @param values The values (finite).
+/// @return The ticks, in the order given.
+[[nodiscard]] Ticks ticks_at(std::span<const double> values);
+
+}  // namespace cplotplot::detail
