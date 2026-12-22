@@ -940,7 +940,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     // 3. The legend below the panels takes its height from the page.
     const double edge = theme.edge_pad_pt * kMmPerPt;
     LegendBox below;
-    double floor = edge;
+    double lowest = edge;
     if (f.legend) {
         std::vector<Entry> entries =
             lay.by_hand(f.legend->entries, f.legend->marker_scale);
@@ -960,7 +960,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 }
             }
             below = lay.legend_box(std::move(entries), columns);
-            floor = edge + below.height;
+            lowest = edge + below.height;
         }
     }
 
@@ -994,7 +994,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
         double w = o.width_mm - 2.0 * edge -
                    gap * static_cast<double>(columns - 1);
-        double h = o.height_mm - edge - floor -
+        double h = o.height_mm - edge - lowest -
                    gap * static_cast<double>(rows - 1);
         for (std::size_t c = 0; c < columns; ++c) w -= left[c] + right[c];
         for (std::size_t r = 0; r < rows; ++r) h -= top[r] + bottom[r];
@@ -1043,7 +1043,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         if (a.legend) lay.inside_legend(p, a.series, *a.legend);
     }
     if (!below.entries.empty()) {
-        lay.draw_legend(below, {0.5 * (o.width_mm - below.width), floor});
+        lay.draw_legend(below, {0.5 * (o.width_mm - below.width), lowest});
     }
     return std::move(lay.sheet_);
 }

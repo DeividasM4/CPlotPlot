@@ -2,6 +2,7 @@
 /// @file
 /// The whole public API.
 
+#include <cplotplot/colormap.hpp>
 #include <cplotplot/error.hpp>
 #include <cplotplot/figure.hpp>
 #include <cplotplot/image.hpp>

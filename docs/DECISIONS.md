@@ -16,13 +16,17 @@
 | D-10 | 2026-12-22 | PDFs embed only the glyphs they use, with hinting kept | About 98 % smaller; without hinting small text could look softer in some viewers |
 | D-11 | 2026-12-22 | The library is under the MIT licence and uses nothing under a copyleft licence (GPL, LGPL and similar); permissive ones such as Apache 2.0 are fine | Owner's choice |
 | D-12 | 2026-12-22 | The font in each PDF carries its full licence text, about 5 kB. Picked by Claude, not yet confirmed by the owner | The font's licence asks for its notice in every copy; easy to change later |
+| D-13 | 2026-12-22 | Colour maps beside `viridis` and `turbo`: `balance` for signed data, `romaO` for phase | `balance` shows both signs equally strongly; `romaO` keeps phases apart best for normal and red-green colour-blind vision |
+| D-14 | 2026-12-22 | Panels in a grid, shared axes, equal aspect and the legend below the figure belong to milestone 1 in a simple form | The spot diagram needs them |
+| D-15 | 2026-12-22 | Our own PNG renderer | Fits the display list; whole-number arithmetic after rounding to 1/256 pixel gives the same bytes from every compiler |
+| D-16 | 2026-12-22 | miniz 3.1.2 (MIT) for compression, under other names inside the library | Small PNG files now, PDF later; no clash with a program's own miniz |
+| D-17 | 2026-12-22 | SVG text is drawn as outlines; `SvgText::Text` writes real text | Looks the same with or without the font installed |
+| D-18 | 2026-12-22 | Errors are returned as `Expected`, no exceptions | As in the existing code |
+| D-19 | 2026-12-22 | DejaVu Sans Bold as the second built-in font | The titles of the default look are bold |
+| D-20 | 2026-12-22 | Saving a figure as PDF is refused until the PDF writer has colour (milestone 2) | No file that silently looks different |
 
 ## Open (recommendation first)
 
 | No. | Question | Options | Needed by |
 |---|---|---|---|
-| 1 | PNG renderer | (a) our own small anti-aliased path filler: fits the display list and gives the same bytes everywhere; (b) an existing one | milestone 1 |
-| 2 | Compression for PNG and PDF | (a) a small vendored library such as miniz, licence and version to be checked; (b) uncompressed at first | milestone 1 |
-| 3 | Text in SVG | (a) draw glyph outlines, with a setting for real text; (b) embed the font in each file | milestone 1 |
-| 4 | Errors in the public API | (a) `Expected`, as in the copied code and Akymon; (b) exceptions | milestone 1 |
 | 5 | The name | (a) keep CPlotPlot; (b) another, if a similar project gets in the way | before the first release |

@@ -1,6 +1,6 @@
 # Threads: pdf_test writes from several threads at once.
 find_package(Threads REQUIRED)
-foreach(_t sheet figure font font_subset image pdf svg ticks)
+foreach(_t sheet colormap figure font font_subset image pdf svg ticks)
     add_executable(cplotplot_test_${_t} ${_t}_test.cpp main.cpp)
     target_link_libraries(cplotplot_test_${_t} PRIVATE
         CPlotPlot::cplotplot Threads::Threads)
@@ -23,3 +23,6 @@ target_include_directories(cplotplot_test_image SYSTEM PRIVATE
 add_executable(cplotplot_pictures pictures.cpp)
 target_link_libraries(cplotplot_pictures PRIVATE CPlotPlot::cplotplot)
 cplotplot_warnings(cplotplot_pictures)
+# The published colour tables the built-in ones are compared with.
+target_compile_definitions(cplotplot_test_colormap PRIVATE
+    CPLOTPLOT_COLORMAP_DIR="${PROJECT_SOURCE_DIR}/third_party/colormaps")

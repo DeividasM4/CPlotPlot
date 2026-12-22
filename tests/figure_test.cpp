@@ -10,11 +10,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,15 @@ std::string problem(const Figure& f) {
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().code == code::kFigureInvalid);
     return r.error().message;
+}
+
+/// A new empty folder, so that two test runs at once do not meet.
+std::filesystem::path scratch_folder() {
+    std::random_device random;
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("cplotplot_test_" + std::to_string(random()));
+    std::filesystem::create_directories(dir);
+    return dir;
 }
 
 const double kNan = std::numeric_limits<double>::quiet_NaN();
@@ -454,9 +464,7 @@ TEST_CASE("figure: panels stay valid when the figure moves") {
 }
 
 TEST_CASE("figure: files, and the same bytes every time") {
-    const auto dir = std::filesystem::temp_directory_path() /
-                     "cplotplot_figure_test";
-    std::filesystem::create_directories(dir);
+    const auto dir = scratch_folder();
     Figure f({.width_mm = 80, .height_mm = 50});
     f.subplot(1, 1, 0).plot(Values{0, 1, 2}, Values{0, 1, 0});
     auto read = [](const std::filesystem::path& p) {
@@ -478,6 +486,41 @@ TEST_CASE("figure: files, and the same bytes every time") {
           code::kIoFailed);
     std::filesystem::remove_all(dir);
 }
+
+#if defined(__linux__)
+TEST_CASE("figure: show() hands a PNG file to xdg-open") {
+    // A stand-in for xdg-open that notes which file it was given. This
+    // does not show that a real viewer opens.
+    namespace fs = std::filesystem;
+    const fs::path dir = scratch_folder();
+    {
+        std::ofstream script(dir / "xdg-open");
+        script << "#!/bin/sh\necho \"$1\" > '" << (dir / "seen").string()
+               << "'\n";
+    }
+    fs::permissions(dir / "xdg-open", fs::perms::owner_all);
+    const std::string path = std::getenv("PATH");
+    setenv("PATH", (dir.string() + ":" + path).c_str(), 1);
+    setenv("TMPDIR", dir.c_str(), 1);
+    Figure f({.width_mm = 60, .height_mm = 40});
+    f.subplot(1, 1, 0);
+    const auto shown = f.show();
+    setenv("PATH", dir.c_str(), 1);
+    fs::remove(dir / "xdg-open");
+    const auto none = f.show();  // no xdg-open at all
+    setenv("PATH", path.c_str(), 1);
+    unsetenv("TMPDIR");
+    CHECK(shown.has_value());
+    std::string file;
+    std::ifstream(dir / "seen") >> file;
+    CHECK(fs::path(file).parent_path() == dir);
+    CHECK(fs::path(file).extension() == ".png");
+    CHECK(fs::file_size(file) > 1000);
+    REQUIRE_FALSE(none.has_value());
+    CHECK(none.error().code == code::kIoFailed);
+    fs::remove_all(dir);
+}
+#endif
 
 TEST_CASE("figure: SVG and PNG agree within 0.1 mm") {
     // Find the frame and a data line in the pixels and compare with the

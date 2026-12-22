@@ -40,6 +40,9 @@ inline constexpr const char* kFormatUnsupported = "format.unsupported";
 inline constexpr const char* kImageInvalid = "image.invalid";
 /// A file that could not be written, or a viewer that did not start.
 inline constexpr const char* kIoFailed = "io.failed";
+/// A colour scale that cannot be used: limits not finite or not in order,
+/// a log scale with a limit at or below zero, or gamma not > 0.
+inline constexpr const char* kScaleInvalid = "scale.invalid";
 
 }  // namespace code
 
