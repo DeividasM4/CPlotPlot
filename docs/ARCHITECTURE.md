@@ -31,6 +31,7 @@ independent from then on (DECISIONS, D-3).
 | `font.hpp` | TrueType metrics reader, the built-in DejaVu Sans, UTF-8 checks |
 | `svg.hpp`, `pdf.hpp` | The two writers |
 | `src/font_subset.*` | Cuts the font down to the glyphs a PDF uses (private, added later) |
+| `color.hpp`, `colormap.hpp` | Colour maps and scaling values to colours; written for CPlotPlot, not copied |
 | `expected.hpp`, `error.hpp`, `assert.hpp` | Error handling |
 
 They were written for technical drawings. Plots need more:

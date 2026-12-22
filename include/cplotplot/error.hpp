@@ -30,6 +30,9 @@ inline constexpr const char* kFontInvalid = "font.invalid";
 /// A sheet that cannot be written: no sheet, a page size or coordinate
 /// that is not finite or out of range, a line width or font size not > 0.
 inline constexpr const char* kSheetInvalid = "sheet.invalid";
+/// A colour scale that cannot be used: limits not finite or not in order,
+/// a log scale with a limit at or below zero, or gamma not > 0.
+inline constexpr const char* kScaleInvalid = "scale.invalid";
 
 }  // namespace code
 

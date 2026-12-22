@@ -16,6 +16,7 @@
 | D-10 | 2026-12-22 | PDFs embed only the glyphs they use, with hinting kept | About 98 % smaller; without hinting small text could look softer in some viewers |
 | D-11 | 2026-12-22 | The library is under the MIT licence and uses nothing under a copyleft licence (GPL, LGPL and similar); permissive ones such as Apache 2.0 are fine | Owner's choice |
 | D-12 | 2026-12-22 | The font in each PDF carries its full licence text, about 5 kB. Picked by Claude, not yet confirmed by the owner | The font's licence asks for its notice in every copy; easy to change later |
+| D-13 | 2026-12-22 | Colour maps beside `viridis` and `turbo`: `balance` for signed data, `romaO` for phase | `balance` shows both signs equally strongly; `romaO` keeps phases apart best for normal and red-green colour-blind vision |
 
 ## Open (recommendation first)
 
