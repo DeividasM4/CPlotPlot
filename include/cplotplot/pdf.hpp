@@ -9,9 +9,10 @@
 /// (1 mm = 72 / 25.4 pt) with at most 4 decimals. Text uses one `Type0`
 /// font (`CIDFontType2`, `Identity-H`) with a subset of DejaVu Sans as
 /// `FontFile2`: only the glyphs used, numbered in order of first use
-/// (CID = that number), outlines and hinting unchanged. `W` widths and a
-/// `ToUnicode` CMap of the same glyphs make text search and copy work.
-/// The font objects are written only when a sheet has text.
+/// (CID = that number), with outlines and hinting unchanged and the font's
+/// licence text (about 5 kB). `W` widths and a `ToUnicode` CMap of the same
+/// glyphs make text search and copy work. The font objects are written only
+/// when a sheet has text.
 ///
 /// Output is a pure function of the arguments and the build (the
 /// `/Producer` names the CPlotPlot version): no clock, no locale, no random

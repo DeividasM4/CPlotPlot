@@ -93,6 +93,9 @@ public:
         // Zero-length tables are refused by some readers.
         if (glyf.empty()) put32(glyf, 0);
 
+        Expected<std::string> name = notices();
+        if (!name) return name;
+
         const auto count = static_cast<std::uint32_t>(glyphs_.size());
         std::string head = copy(*head_);
         set32(head, kAdjustmentAt, 0);
@@ -112,6 +115,9 @@ public:
         tables.emplace_back(tag("hmtx"), std::move(hmtx));
         tables.emplace_back(tag("loca"), std::move(loca));
         tables.emplace_back(tag("maxp"), std::move(maxp));
+        if (!name->empty()) {
+            tables.emplace_back(tag("name"), std::move(*name));
+        }
         if (prep_) tables.emplace_back(tag("prep"), copy(*prep_));
         return assemble(tables);
     }
@@ -122,7 +128,7 @@ private:
     std::vector<std::uint16_t> glyphs_;           ///< subset id -> full id
     std::map<std::uint16_t, std::uint16_t> ids_;  ///< full id -> subset id
     std::optional<SfntTable> head_, hhea_, maxp_, hmtx_, loca_, glyf_, cvt_,
-        fpgm_, prep_;
+        fpgm_, name_, prep_;
     std::size_t glyph_count_{0};
     std::size_t long_metrics_{0};
     bool long_loca_{false};
@@ -157,6 +163,7 @@ private:
             case tag("glyf"): glyf_ = tb; break;
             case tag("cvt "): cvt_ = tb; break;
             case tag("fpgm"): fpgm_ = tb; break;
+            case tag("name"): name_ = tb; break;
             case tag("prep"): prep_ = tb; break;
             default: break;
             }
@@ -241,6 +248,54 @@ private:
             put16(hmtx, *r_.u16(o + 4 * long_metrics_ +
                                 2 * (g - long_metrics_)));
         }
+    }
+
+    /// A `name` table with only the copyright notice (id 0) and the
+    /// licence text (id 13), each once: the Macintosh record, one byte per
+    /// character, else the first one. Empty when the font has neither.
+    [[nodiscard]] Expected<std::string> notices() const {
+        if (!name_) return std::string();
+        const SfntReader n(font_.subspan(name_->offset, name_->length));
+        const auto count = n.u16(2);
+        const auto strings = n.u16(4);
+        if (!count || !strings || !n.has(6, 12 * std::size_t{*count})) {
+            return subset_error("name table truncated");
+        }
+        std::array<std::optional<std::size_t>, 2> chosen;
+        for (std::size_t i = 0; i < *count; ++i) {
+            const std::size_t rec = 6 + 12 * i;
+            const std::uint16_t id = *n.u16(rec + 6);
+            if (id != 0 && id != 13) continue;
+            auto& c = chosen[id == 0 ? 0 : 1];
+            const bool mac = *n.u16(rec) == 1;
+            if (!c || (mac && *n.u16(*c) != 1)) c = rec;
+        }
+        // Records stay in the order of the font, which is the sorted one.
+        if (chosen[0] && chosen[1] && *chosen[1] < *chosen[0]) {
+            std::swap(chosen[0], chosen[1]);
+        }
+        std::string records, text;
+        std::uint32_t kept = 0;
+        for (const auto& rec : chosen) {
+            if (!rec) continue;
+            const std::size_t length = *n.u16(*rec + 8);
+            const std::size_t at = std::size_t{*strings} + *n.u16(*rec + 10);
+            if (!n.has(at, length) || text.size() > 0xFFFFu) {
+                return subset_error("name string outside the table");
+            }
+            // Platform, encoding, language and name id stay.
+            records += copy({name_->offset + *rec, 8});
+            put16(records, static_cast<std::uint32_t>(length));
+            put16(records, static_cast<std::uint32_t>(text.size()));
+            text += copy({name_->offset + at, length});
+            ++kept;
+        }
+        if (kept == 0) return std::string();
+        std::string out;
+        put16(out, 0);
+        put16(out, kept);
+        put16(out, 6 + 12 * kept);
+        return out + records + text;
     }
 
     /// Table directory, tables and checksums.

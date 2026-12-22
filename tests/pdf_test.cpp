@@ -340,7 +340,7 @@ TEST_CASE("pdf: font objects embed the glyphs used, with W widths") {
         CHECK(t::outline(sub, i + 1) == want);
         CHECK(t::metrics(sub, i + 1) == t::metrics(full, g));
     }
-    CHECK(d.bytes.size() < 12000);  // 762 kB with the full font
+    CHECK(d.bytes.size() < 17000);  // 762 kB with the full font
 }
 
 TEST_CASE("pdf: byte-identical output, also from concurrent threads") {

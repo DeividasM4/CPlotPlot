@@ -9,4 +9,5 @@ The DejaVu licence must accompany every copy of the font. The font may be
 sold only as part of a larger package, and a modified font needs another
 name: the partial font in a PDF is called `XXXXXX+DejaVuSans`, with six
 letters that depend on the glyphs. A program that ships CPlotPlot therefore
-ships `dejavu/LICENSE` too.
+ships `dejavu/LICENSE` too. The partial font in a PDF carries the copyright
+notice and the licence text itself.

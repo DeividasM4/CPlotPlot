@@ -96,6 +96,15 @@ std::string hand_made() {
         {"hmtx", words({500, 1, 600, 2, 700, 3, 4, 5})},
         {"loca", words({0, 6, 6, 21, 28, 45})},
         {"maxp", words({0, 0x5000, 5})},
+        // Copyright (id 0) and family (1) for Macintosh and Windows, the
+        // licence (13) for Windows only.
+        {"name", words({0, 5, 66,                 //
+                        1, 0, 0, 0, 3, 0,         //
+                        1, 0, 0, 1, 4, 3,         //
+                        3, 1, 0x409, 0, 4, 7,     //
+                        3, 1, 0x409, 1, 2, 11,    //
+                        3, 1, 0x409, 13, 4, 13}) +
+                     "(c)Hand" + words({'(', 'W', 'H', 'L', '1'})},
         {"prep", words({13})},
     });
 }
@@ -152,9 +161,14 @@ TEST_CASE("subset: hand-made font, every table written out") {
     CHECK(got.at("maxp") == words({0, 0x5000, 4}));
     CHECK(got.at("cvt ") == words({11, 12}));
     CHECK(got.at("prep") == words({13}));
+    // The copyright from its Macintosh record, the licence, no family.
+    CHECK(got.at("name") == words({0, 2, 30,          //
+                                   1, 0, 0, 0, 3, 0,  //
+                                   3, 1, 0x409, 13, 4, 3}) +
+                                "(c)" + words({'L', '1'}));
     got.at("head").replace(8, 4, 4, '\0');  // checked by check_sfnt
     CHECK(got.at("head") == head(0, 0, 1));
-    CHECK(got.size() == 8);  // no cmap
+    CHECK(got.size() == 9);  // no cmap
 }
 
 TEST_CASE("subset: an empty glyph, and only .notdef") {
@@ -251,7 +265,15 @@ TEST_CASE("subset: DejaVu Sans, accented letters bring their parts") {
     for (const char* tag : {"cvt ", "fpgm", "prep"}) {
         CHECK(sub.at(tag) == full.at(tag));
     }
-    CHECK(f.size() < 15000);  // of 757076
+    // The font's licence travels with the copy, in plain characters.
+    for (const char* text :
+         {"Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved.",
+          "Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.",
+          "The above copyright and trademark notices and this permission "
+          "notice shall\nbe included in all copies"}) {
+        CHECK(sub.at("name").find(text) != std::string::npos);
+    }
+    CHECK(f.size() < 20000);  // of 757076
 }
 
 TEST_CASE("subset: all 6253 glyphs of DejaVu Sans in reverse order") {

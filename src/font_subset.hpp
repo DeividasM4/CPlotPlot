@@ -40,9 +40,10 @@ private:
 /// Build a TrueType file with only the given glyphs, for embedding in a
 /// PDF (ISO 32000-1 9.9). Glyphs that composite glyphs are made of are
 /// added after them. Outlines, side bearings, advance widths and hinting
-/// are kept as they are. Tables a PDF does not need (`cmap`, `name`,
-/// `OS/2`, `post`, kerning and layout) are left out, so the result is not
-/// a font to install.
+/// are kept as they are, and so are the copyright notice and the licence
+/// text in `name`, which font licences ask to keep in every copy. Tables a
+/// PDF does not need (`cmap`, `OS/2`, `post`, kerning and layout) are left
+/// out, so the result is not a font to install.
 /// @param font   The complete font file (`glyf` outlines).
 /// @param glyphs Glyphs to keep, the new id being the index: distinct,
 ///               starting with 0.

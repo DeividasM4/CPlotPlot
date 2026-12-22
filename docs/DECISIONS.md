@@ -14,6 +14,7 @@
 | D-8 | 2026-12-22 | The repository is public | Owner's choice |
 | D-9 | 2026-12-22 | The default look is ImPlot's, with a light version for papers and documents; `docs/style/` is the target. Final details are approved in milestone 1 | The owner likes the look of Akymon's windows |
 | D-10 | 2026-12-22 | PDFs embed only the glyphs they use, with hinting kept | About 98 % smaller; without hinting small text could look softer in some viewers |
+| D-11 | 2026-12-22 | The font in each PDF carries its full licence text, about 5 kB. Picked by Claude, not yet confirmed by the owner | The font's licence asks for its notice in every copy; easy to change later |
 
 ## Open (recommendation first)
 
