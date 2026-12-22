@@ -10,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace cplotplot;
@@ -129,6 +130,164 @@ Sheet test_card() {
     return s;
 }
 
+/// Images of all kinds, on a striped page that shows where they are
+/// transparent.
+Sheet image_card() {
+    Sheet s{150, 90, {}};
+    auto area = [](Rect r, Color c) {
+        PathItem p = polyline(
+            std::vector<Point>{{r.x, r.y}, {r.x + r.width, r.y},
+                               {r.x + r.width, r.y + r.height},
+                               {r.x, r.y + r.height}},
+            true, Stroke{}, "");
+        p.stroke.reset();
+        p.fill = c;
+        return p;
+    };
+    s.items.emplace_back(area({0, 0, 150, 90}, {255, 255, 255}));
+    for (int i = 0; i < 50; ++i) {
+        s.items.emplace_back(area({3.0 * i, 0, 1, 90}, {232, 234, 238}));
+    }
+    // Colour from a function of the position (0 to 1, y down).
+    auto image = [&](Rect r, int w, int h, const auto& color) {
+        ImageItem i;
+        i.pixels.width = w;
+        i.pixels.height = h;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const Color c = color((x + 0.5) / w, (y + 0.5) / h);
+                i.pixels.rgba.insert(i.pixels.rgba.end(),
+                                     {c.r, c.g, c.b, c.a});
+            }
+        }
+        i.box = r;
+        return i;
+    };
+    auto label = [&](Point at, std::string text) {
+        TextItem t;
+        t.at = at;
+        t.size_mm = 8 / kPointsPerMm;
+        t.text = std::move(text);
+        s.items.emplace_back(t);
+    };
+    auto rings = [](double x, double y) {
+        const double r = std::hypot(x - 0.35, y - 0.35);
+        return sample(Colormap::Viridis, 0.5 + 0.5 * std::cos(60 * r));
+    };
+    auto letter = [](double x, double y) {  // an F: which way is up?
+        const bool on = x < 0.4 || y < 0.2 || (y > 0.4 && y < 0.6 && x < 0.8);
+        return on ? Color{76, 114, 176} : Color{255, 220, 160};
+    };
+    auto rgb = [](double x, double y) {
+        return Color{static_cast<std::uint8_t>(255 * x),
+                     static_cast<std::uint8_t>(255 * y), 128};
+    };
+    auto fading = [](double x, double y) {
+        Color c = sample(Colormap::Turbo, x);
+        c.a = static_cast<std::uint8_t>(255 * (1 - y));
+        return c;
+    };
+    auto holes = [](double x, double y) {
+        return sample(Colormap::Turbo,
+                      std::hypot(x - 0.5, y - 0.5) < 0.2 ? std::nan("") : x);
+    };
+    s.items.emplace_back(image({5, 50, 25, 32}, 5, 5, letter));
+    label({5, 45}, "5 x 5, F");
+    s.items.emplace_back(image({35, 50, 32, 32}, 40, 40, rings));
+    label({35, 45}, "40 x 40");
+    s.items.emplace_back(image({72, 50, 32, 32}, 1200, 1200, rings));
+    label({72, 45}, "1200 x 1200");
+    s.items.emplace_back(image({109, 50, 36, 32}, 300, 260, rgb));
+    label({109, 45}, "many colours");
+    s.items.emplace_back(image({5, 8, 40, 30}, 128, 64, fading));
+    label({5, 3}, "fading out");
+    s.items.emplace_back(image({52, 8, 40, 30}, 40, 30, holes));
+    label({52, 3}, "a hole");
+    ImageItem cut = image({94, 3, 50, 45}, 20, 18, rings);
+    cut.clip = Rect{99, 8, 40, 30};
+    s.items.emplace_back(cut);
+    label({99, 3}, "clipped");
+    return s;
+}
+
+std::vector<double> grid_values(int rows, int columns, const auto& f) {
+    std::vector<double> v;
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < columns; ++i) {
+            v.push_back(f(2.0 * i / (columns - 1) - 1.0,
+                          2.0 * j / (rows - 1) - 1.0));
+        }
+    }
+    return v;
+}
+
+/// A ring pattern that falls off outwards.
+double beam(double x, double y) {
+    const double r = 24.0 * std::hypot(x, y);
+    const double c = std::cos(r) / (1.0 + 0.8 * r);
+    return c * c * std::exp(-0.004 * r * r);
+}
+
+/// The same data in the colour maps for intensity.
+Figure images(const Theme& theme) {
+    Figure fig({.width_mm = 170, .height_mm = 84, .theme = theme});
+    AxesGrid g = fig.subplots(1, 2);
+    const auto v = grid_values(181, 181, beam);
+    int i = 0;
+    for (const auto& [name, map] :
+         {std::pair{"viridis", Colormap::Viridis},
+          std::pair{"turbo", Colormap::Turbo}}) {
+        Axes& ax = g[static_cast<std::size_t>(i++)];
+        ax.imshow(v, 181, 181,
+                  {.cmap = map,
+                   .scale = {.scaling = Scaling::Power, .gamma = 0.5},
+                   .extent = Extent{-420, 420, -420, 420},
+                   .origin = Origin::Lower});
+        ax.set_title(name);
+        ax.set_xlabel("x (µm)");
+        ax.set_ylabel("y (µm)");
+    }
+    return fig;
+}
+
+/// Colour bars for every kind of scaling.
+Figure colorbars(const Theme& theme) {
+    Figure fig({.width_mm = 240, .height_mm = 130, .theme = theme});
+    AxesGrid g = fig.subplots(2, 3);
+    const Extent e{-1, 1, -1, 1};
+    const auto v = grid_values(121, 121, beam);
+    const auto wave = grid_values(121, 121, [](double x, double y) {
+        return 40.0 * (x * x - y * y) + 25.0 * x * y * y;
+    });
+    const auto phase = grid_values(121, 121, [](double x, double y) {
+        return std::remainder(14.0 * (x * x + y * y), 6.283185307179586);
+    });
+    g[0].set_title("Linear");
+    g[0].imshow(v, 121, 121, {.extent = e});
+    g[0].colorbar({.label = "Intensity"});
+    g[1].set_title("Log");
+    g[1].imshow(v, 121, 121, {.scale = {.vmin = 1e-5, .scaling = Scaling::Log},
+                              .extent = e});
+    g[1].colorbar({.label = "Intensity"});
+    g[2].set_title("Power 0.5");
+    g[2].imshow(v, 121, 121,
+                {.cmap = Colormap::Turbo,
+                 .scale = {.scaling = Scaling::Power}, .extent = e});
+    g[2].colorbar({.label = "Intensity"});
+    g[3].set_title("Signed");
+    g[3].imshow(wave, 121, 121, {.cmap = Colormap::Balance, .extent = e});
+    g[3].colorbar({.label = "Height (nm)"});
+    g[4].set_title("Phase");
+    g[4].imshow(phase, 121, 121, {.cmap = Colormap::RomaO, .extent = e});
+    g[4].colorbar({.label = "Phase (rad)"});
+    g[5].set_title("Large values, 6 x 8 pixels");
+    g[5].imshow(grid_values(6, 8, [](double x, double y) {
+                    return 4e6 * (2.0 + x - y);
+                }), 6, 8);
+    g[5].colorbar({.label = "Irradiance (W/m²)"});
+    return fig;
+}
+
 /// Data that break naive layouts, one per panel.
 Figure hard_cases() {
     using V = std::vector<double>;
@@ -181,29 +340,119 @@ Figure hard_cases() {
     return fig;
 }
 
+/// Images that break naive layouts, one per panel.
+Figure hard_images() {
+    using V = std::vector<double>;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Figure fig({.width_mm = 240, .height_mm = 150});
+    AxesGrid g = fig.subplots(3, 4);
+    g[0].set_title("One pixel");
+    g[0].imshow(V{7}, 1, 1);
+    g[1].set_title("All equal");
+    g[1].imshow(V(6, 3.0), 2, 3);
+    g[2].set_title("No usable value");
+    g[2].imshow(V(4, nan), 2, 2);
+    g[3].set_title("Holes");
+    g[3].imshow(V{1, nan, 3, nan, 5, nan, 7, nan, 9}, 3, 3);
+    g[4].set_title("Tiny range");
+    g[4].imshow(V{1.0, 1.0 + 1e-9, 1.0 + 2e-9, 1.0 + 3e-9}, 2, 2);
+    g[5].set_title("Log, 60 decades");
+    g[5].imshow(V{1e-30, 1, 1e10, 1e30}, 2, 2,
+                {.scale = {.scaling = Scaling::Log}});
+    g[6].set_title("Largest numbers");
+    g[6].imshow(V{-1.7e308, 0, 1e308, 1.7e308}, 2, 2);
+    g[7].set_title("Log, nothing above 0");
+    g[7].imshow(V{-1, 0}, 1, 2, {.scale = {.scaling = Scaling::Log}});
+    const V strip = grid_values(30, 400, [](double x, double y) {
+        return std::sin(30 * x) + y;
+    });
+    g[8].set_title("30 x 400, square");
+    g[8].imshow(strip, 30, 400);
+    g[9].set_title("30 x 400, filled");
+    g[9].imshow(strip, 30, 400);
+    g[9].set_aspect(Aspect::Auto);
+    g[10].set_title("400 x 30, square");
+    g[10].imshow(grid_values(400, 30, [](double x, double y) {
+        return std::sin(30 * y) + x;
+    }), 400, 30);
+    g[11].set_title("Zoomed far in");
+    g[11].imshow(V{1, 2, 3, 4}, 2, 2);
+    g[11].set_xlim(0.499, 0.501);
+    g[11].set_ylim(0.501, 0.499);
+    for (std::size_t i = 0; i < g.size(); ++i) g[i].colorbar();
+    return fig;
+}
+
+/// Legends with a title: beside a panel, inside it and below the figure.
+Figure legends() {
+    Figure fig({.width_mm = 200, .height_mm = 80});
+    fig.gridspec(1, 2);
+    for (const int i : {0, 1}) {
+        Axes& ax = fig.subplot({.row = 0, .column = i});
+        for (int k = 1; k <= 4; ++k) {
+            std::vector<double> x, y;
+            for (int n = 0; n <= 100; ++n) {
+                x.push_back(0.01 * n);
+                y.push_back(std::pow(x.back(), k));
+            }
+            ax.plot(x, y, {.label = "n = " + std::to_string(k)});
+        }
+        ax.set_xlabel("x");
+        ax.set_title(i == 0 ? "Beside the panel" : "Inside");
+        ax.legend({.loc = i == 0 ? Loc::OutsideRight : Loc::Best,
+                   .title = "Power"});
+    }
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     const std::filesystem::path out = argc > 1 ? argv[1] : ".";
-    const Sheet card = test_card();
-    const auto svg = write_svg(card);
-    const auto image = render_image(card, 200);
-    if (!svg || !image) {
-        std::fprintf(stderr, "%s\n", (!svg ? svg.error() : image.error())
-                                         .message.c_str());
+    for (const auto& [name, card] :
+         {std::pair{"test_card", test_card()},
+          std::pair{"image_card", image_card()}}) {
+        const auto svg = write_svg(card);
+        const auto pdf = write_pdf({card}, {.title = name});
+        const auto image = render_image(card, 200);
+        if (!svg || !pdf || !image) {
+            std::fprintf(stderr, "%s\n", (!svg   ? svg.error()
+                                          : !pdf ? pdf.error()
+                                                 : image.error())
+                                             .message.c_str());
+            return 1;
+        }
+        const auto png = write_png(*image, 200);
+        const std::string file = name;
+        if (!png || !write(out / (file + ".svg"), *svg) ||
+            !write(out / (file + ".pdf"), *pdf) ||
+            !write(out / (file + ".png"), *png)) {
+            std::fprintf(stderr, "cannot write to %s\n",
+                         out.string().c_str());
+            return 1;
+        }
+    }
+    for (const auto& [name, fig] :
+         {std::pair<const char*, Figure (*)()>{"hard_cases.png", hard_cases},
+          {"hard_images.png", hard_images},
+          {"legends.png", legends}}) {
+        const auto saved = fig().save(out / name, {.dpi = 180});
+        if (saved) continue;
+        std::fprintf(stderr, "%s\n", saved.error().message.c_str());
         return 1;
     }
-    const auto png = write_png(*image, 200);
-    if (!png || !write(out / "test_card.svg", *svg) ||
-        !write(out / "test_card.png", *png)) {
-        std::fprintf(stderr, "cannot write to %s\n", out.string().c_str());
-        return 1;
-    }
-    const auto cases = hard_cases().save(out / "hard_cases.png",
-                                         {.dpi = 180});
-    if (!cases) {
-        std::fprintf(stderr, "%s\n", cases.error().message.c_str());
-        return 1;
+    for (const bool dark : {false, true}) {
+        const Theme theme = dark ? themes::dark() : themes::light();
+        const std::string end = dark ? "_dark" : "_light";
+        for (const char* ending : {".png", ".pdf", ".svg"}) {
+            const auto a = images(theme).save(out / ("images" + end + ending));
+            const auto b =
+                colorbars(theme).save(out / ("colorbars" + end + ending));
+            if (a && b) continue;
+            std::fprintf(stderr, "%s\n",
+                         (!a ? a.error() : b.error()).message.c_str());
+            return 1;
+        }
     }
     return 0;
 }

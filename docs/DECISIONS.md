@@ -25,9 +25,16 @@
 | D-19 | 2026-12-22 | DejaVu Sans Bold as the second built-in font | The titles of the default look are bold |
 | D-20 | 2026-12-22 | Saving a figure as PDF is refused until the PDF writer has colour (milestone 2) | No file that silently looks different |
 | D-21 | 2026-12-22 | The `light` and `dark` themes as drawn in `docs/figures/` are the default look | Approved by the owner beside the reference figures; completes D-9 |
+| D-22 | 2026-12-22 | The library keeps the name CPlotPlot | Owner's choice |
+| D-23 | 2026-12-22 | PDFs are always compressed, with no setting for it; colours are plain RGB without a profile. Replaces D-20 | Much smaller files; nothing to choose |
+| D-24 | 2026-12-22 | `imshow` starts like matplotlib's: first row at the top, square pixels, no grid | Familiar; `Origin::Lower` for data with y up |
+| D-25 | 2026-12-22 | The colour bar belongs to its panel: `ax.colorbar()` | Covers one bar per panel in one short call |
+| D-26 | 2026-12-22 | One grid per figure, with spans and size ratios; panels that share an axis with an equal-scaled panel take its exact width or height | Cross-sections line up with their image without manual sizes |
+| D-27 | 2026-12-22 | A read-out block in the core: small grey names above large bold values | The reference beam profile has it |
+| D-28 | 2026-12-22 | The colour bar as drawn is part of the default look: 10 pt wide, 8 pt from its panel, with the panel's frame, ticks and text sizes | Approved by the owner from rendered figures in both themes |
 
 ## Open (recommendation first)
 
 | No. | Question | Options | Needed by |
 |---|---|---|---|
-| 5 | The name | (a) keep CPlotPlot; (b) another, if a similar project gets in the way | before the first release |
+| | None at the moment | | |

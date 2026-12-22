@@ -14,8 +14,10 @@
 /// data never fails: what is wrong with it is reported by save(), render()
 /// and the like, naming the panel and the series.
 
+#include <cplotplot/colormap.hpp>
 #include <cplotplot/expected.hpp>
 #include <cplotplot/image.hpp>
+#include <cplotplot/pdf.hpp>
 #include <cplotplot/sheet.hpp>
 #include <cplotplot/style.hpp>
 #include <cplotplot/svg.hpp>
@@ -53,6 +55,42 @@ struct ScatterOptions {
     double opacity{1.0};  ///< 0 to 1.
 };
 
+/// Which row of an image is the first one of the data.
+enum class Origin : std::uint8_t {
+    Upper,  ///< The top row, as in matrices and pictures. y runs down.
+    Lower,  ///< The bottom row, as in measured x-y data. y runs up.
+};
+
+/// Where the outer edges of an image go, in axis units. left > right or
+/// bottom > top turns the axis round.
+struct Extent {
+    double left{0.0};    ///< x at the left edge.
+    double right{1.0};   ///< x at the right edge.
+    double bottom{0.0};  ///< y at the lower edge.
+    double top{1.0};     ///< y at the upper edge.
+};
+
+/// Options of Axes::imshow().
+struct ImageOptions {
+    std::optional<Colormap> cmap{};  ///< Default: the theme's.
+    ColorScale scale{};              ///< Limits and scaling of the colours.
+    /// Default: every pixel is one unit wide and high, and the centre of
+    /// the first one is at (0, 0).
+    std::optional<Extent> extent{};
+    Origin origin{Origin::Upper};  ///< Where the first row goes.
+    double opacity{1.0};           ///< 0 to 1.
+};
+
+/// Options of Axes::colorbar().
+struct ColorbarOptions {
+    std::string label{};  ///< What the values are, with their unit.
+    /// Values with a tick; default: chosen automatically. Those outside the
+    /// limits are not drawn.
+    std::optional<std::vector<double>> ticks{};
+    /// Texts of the ticks, as many as ticks; empty: the numbers.
+    std::vector<std::string> tick_labels{};
+};
+
 /// One line of a legend written by hand.
 struct LegendEntry {
     std::string label{};           ///< The text.
@@ -69,6 +107,7 @@ enum class Loc : std::uint8_t {
     Best,  ///< The place where it covers least data.
     UpperRight, UpperLeft, LowerLeft, LowerRight, CenterRight, CenterLeft,
     UpperCenter, LowerCenter, Center,
+    OutsideRight,  ///< Beside the axes, which get narrower for it.
 };
 
 /// Options of Axes::legend().
@@ -78,6 +117,7 @@ struct LegendOptions {
     double marker_scale{1.0};  ///< Marker size relative to the plot.
     /// Entries written by hand; empty: every series with a label.
     std::vector<LegendEntry> entries{};
+    std::string title{};  ///< A line above the entries.
 };
 
 /// Options of Figure::legend(), the legend below all panels.
@@ -87,6 +127,7 @@ struct FigureLegendOptions {
     /// Entries written by hand; empty: every series with a label. A label
     /// with the same look in several panels is listed once.
     std::vector<LegendEntry> entries{};
+    std::string title{};  ///< A line above the entries.
 };
 
 /// How values are placed along an axis.
@@ -122,6 +163,21 @@ public:
     void scatter(std::span<const double> x, std::span<const double> y,
                  const ScatterOptions& options = {});
 
+    /// Show values as an image, one coloured rectangle per value. A value
+    /// that is not finite is transparent. The panel then has no grid and
+    /// equal scaling on both axes, unless grid() or set_aspect() say
+    /// otherwise, and its limits end at the image. Images lie below lines
+    /// and points.
+    /// @param values  The values, row by row; rows times columns of them.
+    /// @param rows    Number of rows, >= 1.
+    /// @param columns Number of columns, >= 1.
+    /// @param options Colours and place.
+    void imshow(std::span<const double> values, int rows, int columns,
+                const ImageOptions& options = {});
+    /// Add a colour bar at the right of the panel, for its last image.
+    /// @param options Label and ticks.
+    void colorbar(const ColorbarOptions& options = {});
+
     /// Set the limits of the x axis; first > last turns it round.
     /// @param first Value at the left edge.
     /// @param last  Value at the right edge.
@@ -153,10 +209,11 @@ public:
     void set_ylabel(std::string text);
     /// Title above the panel. @param text One line of text.
     void set_title(std::string text);
-    /// Free or equal scaling of both axes.
+    /// Free or equal scaling of both axes. Default: equal with an image,
+    /// else free.
     /// @param aspect The choice.
     void set_aspect(Aspect aspect);
-    /// Show or hide the grid.
+    /// Show or hide the grid. Default: hidden with an image, else shown.
     /// @param visible Whether it is drawn.
     void grid(bool visible);
     /// Add a legend inside the axes.
@@ -197,12 +254,45 @@ private:
     int columns_{1};
 };
 
-/// Options of Figure::subplots().
+/// Options of Figure::subplots() and Figure::gridspec().
 struct GridOptions {
     /// One set of x limits for all panels; numbers only below the lowest.
     bool share_x{false};
     /// One set of y limits for all panels; numbers only at the left.
     bool share_y{false};
+    /// Widths of the columns relative to each other, one per column; empty:
+    /// all equal. They apply to the plotting areas, without labels.
+    std::vector<double> width_ratios{};
+    /// Heights of the rows relative to each other, from the top.
+    std::vector<double> height_ratios{};
+};
+
+/// A place in the grid of a figure: one cell, or several side by side.
+struct Cell {
+    int row{0};          ///< First row, 0 at the top.
+    int column{0};       ///< First column, 0 at the left.
+    int row_span{1};     ///< Rows covered.
+    int column_span{1};  ///< Columns covered.
+
+    /// Memberwise equality.
+    friend bool operator==(const Cell&, const Cell&) = default;
+};
+
+/// Options of Figure::subplot() for a cell.
+///
+/// Panels that share an axis have one set of limits and ticks on it, and
+/// numbers only on the lowest or leftmost of them. A panel above or below
+/// an equally scaled one, such as an image, with which it shares x is
+/// exactly as wide as that one; likewise beside it with y.
+struct SubplotOptions {
+    Axes* share_x{nullptr};  ///< A panel of the same figure.
+    Axes* share_y{nullptr};  ///< A panel of the same figure.
+};
+
+/// A result to read off: a small name above a large value.
+struct Readout {
+    std::string name{};   ///< Such as "Central diameter".
+    std::string value{};  ///< Such as "83.5 µm".
 };
 
 /// Options of a figure.
@@ -216,6 +306,7 @@ struct FigureOptions {
 struct SaveOptions {
     double dpi{200.0};                ///< Pixels per inch (PNG, image).
     SvgText svg_text{SvgText::Outlines};  ///< How SVG files hold text.
+    PdfInfo pdf{};  ///< Title, date and program stored in PDF files.
 };
 
 /// A page with one or more panels. Spacing is automatic: labels, titles
@@ -236,6 +327,22 @@ public:
     /// @param index   Place, row by row from the top left, from 0.
     /// @return The panel.
     Axes& subplot(int rows, int columns, int index);
+    /// Set the grid for panels of different sizes; subplot() and readout()
+    /// then fill its cells. A cell may stay empty.
+    /// @param rows    Rows, >= 1.
+    /// @param columns Columns, >= 1.
+    /// @param options Size ratios; share_x and share_y apply to all panels.
+    void gridspec(int rows, int columns, const GridOptions& options = {});
+    /// The panel in one or more cells of the grid set by gridspec(); made
+    /// on the first call.
+    /// @param cell    The place.
+    /// @param options Panels to share axes with.
+    /// @return The panel.
+    Axes& subplot(const Cell& cell, const SubplotOptions& options = {});
+    /// Write results into a free cell of the grid.
+    /// @param cell   The place.
+    /// @param values Names and values, from the top.
+    void readout(const Cell& cell, std::vector<Readout> values);
     /// Make all panels of a grid.
     /// @param rows    Rows, >= 1.
     /// @param columns Columns, >= 1.
@@ -256,12 +363,18 @@ public:
     /// @return The document, or to_sheet()'s errors.
     [[nodiscard]] Expected<std::string> to_svg(
         const SaveOptions& options = {}) const;
+    /// The figure as a PDF file.
+    /// @param options `pdf` applies.
+    /// @return The file bytes, or write_pdf()'s and to_sheet()'s errors.
+    [[nodiscard]] Expected<std::string> to_pdf(
+        const SaveOptions& options = {}) const;
     /// The figure as pixels, for example for a texture.
     /// @param options `dpi` applies.
     /// @return The image, `image.invalid`, or to_sheet()'s errors.
     [[nodiscard]] Expected<Image> render(
         const SaveOptions& options = {}) const;
-    /// Write a file; its ending chooses the format: .svg or .png.
+    /// Write a file; its ending chooses the format: .svg, .pdf or
+    /// .png.
     /// @param path    The file; replaced when it exists.
     /// @param options Resolution and text.
     /// @return Success, `format.unsupported` for another ending,

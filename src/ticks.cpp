@@ -135,7 +135,10 @@ double power_of_ten(int n) { return decimal(1, n); }
 
 Ticks linear_ticks(double low, double high, int intervals) {
     Ticks out;
-    const double least = (high - low) / std::max(intervals, 1);
+    // Divided first, because the difference can be too large for a double.
+    const double parts = std::max(intervals, 1);
+    const double least = high / parts - low / parts;
+    if (!std::isfinite(least)) return ticks_at(std::array{0.0});
     int e = static_cast<int>(std::floor(std::log10(least)));
     // Steps in tenths of the power, so that 2.5 is a whole number.
     std::int64_t m = 100;
@@ -147,8 +150,9 @@ Ticks linear_ticks(double low, double high, int intervals) {
     }
     e -= 1;
     const double step = decimal(m, e);
+    if (!(step > 0.0)) return ticks_at(std::array{0.0});  // out of range
     // A limit that is a multiple of the step but for rounding counts.
-    const double slack = 1e-9 * (high - low);
+    const double slack = 1e-9 * high - 1e-9 * low;
     const auto first = static_cast<std::int64_t>(
         std::ceil((low - slack) / step));
     const auto last = static_cast<std::int64_t>(

@@ -25,7 +25,7 @@ Figure and Axes, layout, themes, line and scatter, SVG and PNG.
 - tick values are tested against hand-made cases: tiny ranges, huge offsets,
   one point, no data.
 
-## 2. Akymon's figures
+## 2. Akymon's figures (done 2026-12-22, tested on Linux and Windows)
 PDF with colour, images, compression and font subsets (subsets are done);
 `imshow` with a colour bar; gridspec with spans and size ratios; full
 legends.

@@ -4,13 +4,18 @@
 #include <cplotplot/error.hpp>
 #include <cplotplot/font.hpp>
 
+#include "deflate.hpp"
 #include "font_subset.hpp"
+#include "stored_image.hpp"
 #include "writer_common.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -115,51 +120,14 @@ std::string pdf_date(std::string_view d) {
     return out;
 }
 
-/// Graphics state already set in a content stream.
-struct GState {
-    double width{-1.0};
-    std::vector<double> dash{-1.0};
-};
-
-/// Whether this writer can draw an item. Until milestone 2 it draws only
-/// black lines, areas and texts, and refuses the rest rather than write a
-/// page that looks different.
-bool supported(const Item& item) {
-    const Color black{};
-    if (const auto* p = std::get_if<PathItem>(&item)) {
-        const bool stroke_ok =
-            !p->stroke || (p->stroke->color == black &&
-                           p->stroke->cap == LineCap::Butt &&
-                           p->stroke->join == LineJoin::Round &&
-                           p->stroke->dash_offset_mm == 0.0);
-        return stroke_ok && (!p->fill || *p->fill == black) && !p->clip;
-    }
-    if (const auto* t = std::get_if<TextItem>(&item)) {
-        return t->color == black && t->weight == FontWeight::Regular &&
-               !t->clip;
-    }
-    return false;
+/// A colour channel or an opacity as a number from 0 to 1.
+std::string unit(std::uint8_t v) {
+    return detail::format_number(v / 255.0, 4);
 }
 
-void emit_path(std::string& cs, const PathItem& p, GState& gs) {
-    if (!p.fill && !p.stroke) return;
-    if (p.stroke) {
-        if (p.stroke->width_mm != gs.width) {
-            cs += pt(p.stroke->width_mm) + " w\n";
-            gs.width = p.stroke->width_mm;
-        }
-        std::vector<double> dash = p.stroke->dash_mm;
-        if (dash != gs.dash) {
-            cs += "[";
-            for (std::size_t i = 0; i < dash.size(); ++i) {
-                if (i > 0) cs += " ";
-                cs += pt(dash[i]);
-            }
-            cs += "] 0 d\n";
-            gs.dash = std::move(dash);
-        }
-    }
-    cs += pt(p.start.x) + " " + pt(p.start.y) + " m\n";
+/// `m`, `l`, `c` and `h` operators of a path.
+std::string path_operators(const PathItem& p) {
+    std::string cs = pt(p.start.x) + " " + pt(p.start.y) + " m\n";
     for (const Segment& s : p.segments) {
         if (s.kind == SegmentKind::Cubic) {
             cs += pt(s.c1.x) + " " + pt(s.c1.y) + " " + pt(s.c2.x) + " " +
@@ -169,22 +137,222 @@ void emit_path(std::string& cs, const PathItem& p, GState& gs) {
         }
     }
     if (p.closed || p.fill) cs += "h ";
-    cs += p.fill && p.stroke ? "B\n" : p.fill ? "f\n" : "S\n";
+    return cs;
 }
 
-void emit_text(std::string& cs, const detail::PlacedText& t) {
-    if (t.glyphs.empty()) return;
-    cs += "BT\n/F1 " + pt(t.size_mm) + " Tf\n";
-    const std::string x = pt(t.origin.x);
-    const std::string y = pt(t.origin.y);
-    const std::string c = detail::format_number(t.along.x, 6);
-    const std::string s = detail::format_number(t.along.y, 6);
-    const std::string minus_s = detail::format_number(-t.along.y, 6);
-    cs += c + " " + s + " " + minus_s + " " + c + " ";
-    cs += x + " " + y + " Tm\n<";
-    for (const std::uint16_t g : t.glyphs) hex4(cs, g);
-    cs += "> Tj\nET\n";
+/// A path with the operators that paint it. A line that lets the fill show
+/// through is painted in a step of its own: together they would count as
+/// one shape, and the fill under the line would be lost.
+std::string painted_path(const PathItem& p) {
+    const std::string path = path_operators(p);
+    if (!p.stroke) return path + "f\n";
+    if (!p.fill) return path + "S\n";
+    if (p.stroke->color.a == 255) return path + "B\n";
+    return path + "f\n" + path + "S\n";
 }
+
+/// Smallest rectangle around a path and its line [mm].
+Rect bounds(const PathItem& p) {
+    Point low = p.start, high = p.start;
+    auto add = [&](Point q) {
+        low = {std::min(low.x, q.x), std::min(low.y, q.y)};
+        high = {std::max(high.x, q.x), std::max(high.y, q.y)};
+    };
+    for (const Segment& s : p.segments) {
+        if (s.kind == SegmentKind::Cubic) {
+            add(s.c1);
+            add(s.c2);
+        }
+        add(s.to);
+    }
+    // A sharp corner reaches at most 4 half widths beyond the path.
+    const double by = p.stroke ? 2.0 * p.stroke->width_mm : 0.0;
+    return {low.x - by, low.y - by, high.x - low.x + 2.0 * by,
+            high.y - low.y + 2.0 * by};
+}
+
+/// The glyphs of one built-in font that the file uses.
+struct FontUse {
+    detail::GlyphSubset subset;
+    std::map<std::uint16_t, char32_t> used;  ///< subset id -> smallest char
+};
+
+/// Where the fonts are in an array, and their names less one.
+constexpr std::array<FontWeight, 2> kWeights{FontWeight::Regular,
+                                             FontWeight::Bold};
+
+/// What all pages share.
+struct Shared {
+    std::array<FontUse, 2> fonts;
+    /// Marker shapes, each once: content stream -> number from 1.
+    std::map<std::string, std::size_t> shapes;
+    std::vector<std::pair<std::string, Rect>> shape_list;  ///< by number
+    std::vector<const ImageItem*> images;                  ///< by number
+};
+
+/// Writes one content stream and collects what it refers to.
+class PageWriter {
+public:
+    explicit PageWriter(Shared& shared) : shared_(shared) {}
+
+    Expected<void> add(const Item& item) {
+        if (const auto* p = std::get_if<PathItem>(&item)) {
+            if (!p->fill && !p->stroke) return {};
+            set_clip(p->clip);
+            set_style(*p);
+            cs_ += painted_path(*p);
+        } else if (const auto* m = std::get_if<MarkerItem>(&item)) {
+            markers(*m);
+        } else if (const auto* im = std::get_if<ImageItem>(&item)) {
+            set_clip(im->clip);
+            set_color({now_.fill.r, now_.fill.g, now_.fill.b}, false);
+            shared_.images.push_back(im);
+            images.insert(shared_.images.size());
+            cs_ += "q " + pt(im->box.width) + " 0 0 " + pt(im->box.height) +
+                   " " + pt(im->box.x) + " " + pt(im->box.y) + " cm /I" +
+                   std::to_string(shared_.images.size()) + " Do Q\n";
+            see_through = see_through || detail::see_through(im->pixels);
+        } else {
+            return text(std::get<TextItem>(item));
+        }
+        return {};
+    }
+
+    /// The finished content stream.
+    std::string finish() {
+        set_clip(std::nullopt);
+        return std::move(cs_);
+    }
+
+    std::set<std::size_t> fonts;   ///< Fonts used, as in kWeights.
+    std::set<std::size_t> shapes;  ///< Marker shapes used.
+    std::set<std::size_t> images;  ///< Images used.
+    bool see_through{false};       ///< An image has transparent pixels.
+    std::set<int> stroke_alphas;   ///< Opacities of lines, 0 to 255.
+    std::set<int> fill_alphas;     ///< Opacities of areas and texts.
+
+private:
+    /// What the operators so far have set.
+    struct State {
+        double width{-1.0};
+        std::vector<double> dash{-1.0};
+        double dash_offset{0.0};
+        LineCap cap{LineCap::Butt};
+        LineJoin join{LineJoin::Round};
+        Color stroke{}, fill{};
+    };
+
+    Shared& shared_;
+    std::string cs_{"0 G 0 g 0 J 1 j\n"};
+    State now_, before_clip_;
+    std::optional<Rect> clip_;
+
+    void set_clip(const std::optional<Rect>& clip) {
+        if (clip == clip_) return;
+        if (clip_) {
+            cs_ += "Q\n";
+            now_ = before_clip_;
+        }
+        clip_ = clip;
+        if (!clip) return;
+        before_clip_ = now_;
+        cs_ += "q " + pt(clip->x) + " " + pt(clip->y) + " " +
+               pt(clip->width) + " " + pt(clip->height) + " re W n\n";
+    }
+
+    void set_color(Color c, bool stroke) {
+        Color& now = stroke ? now_.stroke : now_.fill;
+        if (c.r != now.r || c.g != now.g || c.b != now.b) {
+            cs_ += unit(c.r) + " " + unit(c.g) + " " + unit(c.b) +
+                   (stroke ? " RG\n" : " rg\n");
+        }
+        if (c.a != now.a) {
+            cs_ += (stroke ? "/S" : "/A") + std::to_string(c.a) + " gs\n";
+            (stroke ? stroke_alphas : fill_alphas).insert(c.a);
+        }
+        now = c;
+    }
+
+    void set_style(const PathItem& p) {
+        if (p.fill) set_color(*p.fill, false);
+        if (!p.stroke) return;
+        const Stroke& s = *p.stroke;
+        set_color(s.color, true);
+        if (s.width_mm != now_.width) {
+            cs_ += pt(s.width_mm) + " w\n";
+            now_.width = s.width_mm;
+        }
+        const double offset = s.dash_mm.empty() ? 0.0 : s.dash_offset_mm;
+        if (s.dash_mm != now_.dash || offset != now_.dash_offset) {
+            cs_ += "[";
+            for (std::size_t i = 0; i < s.dash_mm.size(); ++i) {
+                if (i > 0) cs_ += " ";
+                cs_ += pt(s.dash_mm[i]);
+            }
+            cs_ += "] " + pt(offset) + " d\n";
+            now_.dash = s.dash_mm;
+            now_.dash_offset = offset;
+        }
+        if (s.cap != now_.cap) {
+            cs_ += s.cap == LineCap::Round ? "1 J\n" : "0 J\n";
+            now_.cap = s.cap;
+        }
+        if (s.join != now_.join) {
+            cs_ += s.join == LineJoin::Round ? "1 j\n" : "0 j 4 M\n";
+            now_.join = s.join;
+        }
+    }
+
+    void markers(const MarkerItem& m) {
+        if (m.at.empty() || (!m.shape.fill && !m.shape.stroke)) return;
+        set_clip(m.clip);
+        set_style(m.shape);
+        // The shape takes colour and line from the page.
+        const std::string shape = painted_path(m.shape);
+        const auto [it, fresh] =
+            shared_.shapes.emplace(shape, shared_.shape_list.size() + 1);
+        const Rect box = bounds(m.shape);
+        if (fresh) {
+            shared_.shape_list.emplace_back(shape, box);
+        } else {
+            // The same outline may come with a wider line.
+            Rect& have = shared_.shape_list[it->second - 1].second;
+            if (box.width > have.width) have = box;
+        }
+        shapes.insert(it->second);
+        const std::string draw =
+            " cm /M" + std::to_string(it->second) + " Do Q\n";
+        for (const Point q : m.at) {
+            cs_ += "q 1 0 0 1 " + pt(q.x) + " " + pt(q.y) + draw;
+        }
+    }
+
+    Expected<void> text(const TextItem& item) {
+        const Expected<detail::PlacedText> t = detail::place_text(item);
+        if (!t) return unexpected(t.error());
+        if (t->glyphs.empty()) return {};
+        const std::size_t font = item.weight == FontWeight::Bold ? 1 : 0;
+        fonts.insert(font);
+        set_clip(item.clip);
+        set_color(item.color, false);
+        cs_ += "BT\n/F" + std::to_string(font + 1) + " " + pt(t->size_mm) +
+               " Tf\n";
+        const std::string c = detail::format_number(t->along.x, 6);
+        const std::string s = detail::format_number(t->along.y, 6);
+        const std::string minus_s = detail::format_number(-t->along.y, 6);
+        cs_ += c + " " + s + " " + minus_s + " " + c + " " +
+               pt(t->origin.x) + " " + pt(t->origin.y) + " Tm\n<";
+        FontUse& use = shared_.fonts[font];
+        for (std::size_t i = 0; i < t->glyphs.size(); ++i) {
+            const std::uint16_t g = use.subset.add(t->glyphs[i]);
+            const auto [it, fresh] = use.used.emplace(g, t->chars[i]);
+            if (!fresh) it->second = std::min(it->second, t->chars[i]);
+            hex4(cs_, g);
+        }
+        cs_ += "> Tj\nET\n";
+        return {};
+    }
+};
 
 /// Accumulates numbered objects and their byte offsets.
 class PdfBody {
@@ -211,11 +379,14 @@ public:
         end();
     }
 
-    /// Write a stream object; @p extra goes into its dictionary.
-    void stream(std::size_t num, std::string_view data,
+    /// Write a stream object, compressed; @p extra goes into its
+    /// dictionary.
+    void stream(std::size_t num, std::string_view content,
                 std::string_view extra = {}) {
+        const std::string data = detail::zlib_compress(content);
         begin(num);
-        out_ += "<< /Length " + std::to_string(data.size());
+        out_ += "<< /Length " + std::to_string(data.size()) +
+                " /Filter /FlateDecode";
         if (!extra.empty()) {
             out_ += " ";
             out_.append(extra);
@@ -308,6 +479,136 @@ std::string widths(const std::map<std::uint16_t, char32_t>& used,
     return s;
 }
 
+/// Number of objects a font takes.
+constexpr std::size_t kFontObjects = 5;
+
+/// Write the objects @p first .. first + 4 of a font: Type0 font, CID
+/// font, descriptor, ToUnicode map and font file.
+Expected<void> write_font(PdfBody& pdf, std::size_t first,
+                          FontWeight weight, const FontUse& use) {
+    const FontMetrics& font = builtin_font(weight);
+    const bool bold = weight == FontWeight::Bold;
+    const Expected<std::string> ttf = detail::subset_truetype(
+        bold ? dejavu_sans_bold_ttf() : dejavu_sans_ttf(),
+        use.subset.glyphs());
+    if (!ttf) return unexpected(ttf.error());
+    auto ref = [first](std::size_t k) {
+        return std::to_string(first + k) + " 0 R";
+    };
+    std::string name = font.postscript_name();
+    if (name.empty()) name = bold ? "DejaVuSans-Bold" : "DejaVuSans";
+    const std::string base =
+        pdf_name(detail::subset_tag(*ttf) + "+" + name);
+    pdf.dict(first, "<< /Type /Font /Subtype /Type0 /BaseFont " + base +
+                        " /Encoding /Identity-H /DescendantFonts [" +
+                        ref(1) + "] /ToUnicode " + ref(3) + " >>");
+    pdf.dict(first + 1,
+             "<< /Type /Font /Subtype /CIDFontType2 /BaseFont " + base +
+                 " /CIDSystemInfo << /Registry (Adobe) /Ordering "
+                 "(Identity) /Supplement 0 >> /FontDescriptor " + ref(2) +
+                 " /CIDToGIDMap /Identity /W " +
+                 widths(use.used, use.subset.glyphs(), font) + " >>");
+    const auto& b = font.bbox();
+    // Flags 4: symbolic (glyphs outside the standard Latin set). StemV is
+    // required but not stored in TrueType: 80 and 160 are the usual
+    // stand-ins for a book and a bold weight; viewers use the embedded font.
+    pdf.dict(first + 2,
+             "<< /Type /FontDescriptor /FontName " + base +
+                 " /Flags 4 /FontBBox [" + glyph_space(b[0], font) + " " +
+                 glyph_space(b[1], font) + " " + glyph_space(b[2], font) +
+                 " " + glyph_space(b[3], font) + "] /ItalicAngle " +
+                 detail::format_number(font.italic_angle(), 4) +
+                 " /Ascent " + glyph_space(font.ascender(), font) +
+                 " /Descent " + glyph_space(font.descender(), font) +
+                 " /CapHeight " + glyph_space(font.cap_height(), font) +
+                 " /StemV " + (bold ? "160" : "80") + " /FontFile2 " +
+                 ref(4) + " >>");
+    pdf.stream(first + 3, to_unicode_cmap(use.used));
+    pdf.stream(first + 4, *ttf, "/Length1 " + std::to_string(ttf->size()));
+    return {};
+}
+
+/// Write an image and, when some of it is transparent, its opacities as
+/// the object after it.
+void write_image(PdfBody& pdf, std::size_t num, const ImageItem& item,
+                 bool see_through) {
+    const detail::Repeat by = detail::sharp_repeat(item);
+    const Image image = detail::repeated(item.pixels, by);
+    const auto w = static_cast<std::size_t>(image.width);
+    const std::string size = "/Type /XObject /Subtype /Image /Width " +
+                             std::to_string(image.width) + " /Height " +
+                             std::to_string(image.height) +
+                             " /BitsPerComponent 8";
+    const std::string mask =
+        see_through ? " /SMask " + std::to_string(num + 1) + " 0 R" : "";
+    if (const auto palette = detail::make_palette(image)) {
+        std::string table;
+        for (const Color c : palette->colors) {
+            hex2(table, c.r);
+            hex2(table, c.g);
+            hex2(table, c.b);
+        }
+        pdf.stream(num, palette->index,
+                   size + " /ColorSpace [/Indexed /DeviceRGB " +
+                       std::to_string(palette->colors.size() - 1) + " <" +
+                       table + ">]" + mask);
+    } else {
+        std::string rgb;
+        rgb.reserve(image.rgba.size() / 4 * 3);
+        for (std::size_t i = 0; i < image.rgba.size(); i += 4) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                rgb.push_back(static_cast<char>(image.rgba[i + c]));
+            }
+        }
+        pdf.stream(num, detail::png_filtered(rgb, 3 * w, 3),
+                   size + " /ColorSpace /DeviceRGB /DecodeParms << "
+                          "/Predictor 15 /Colors 3 /Columns " +
+                       std::to_string(w) + " >>" + mask);
+    }
+    if (!see_through) return;
+    std::string alpha;
+    alpha.reserve(image.rgba.size() / 4);
+    for (std::size_t i = 3; i < image.rgba.size(); i += 4) {
+        alpha.push_back(static_cast<char>(image.rgba[i]));
+    }
+    pdf.stream(num + 1, alpha, size + " /ColorSpace /DeviceGray");
+}
+
+/// Metadata as the /Info dictionary.
+Expected<std::string> info_dictionary(const PdfInfo& info) {
+    std::string out = "<<";
+    const std::string producer =
+        "CPlotPlot " + std::string(cplotplot::version());
+    auto entry = [&out](const char* key,
+                        const std::string& text) -> Expected<void> {
+        if (text.empty()) return {};
+        const Expected<std::string> t = text_string(text);
+        if (!t) return unexpected(t.error());
+        out += std::string(" /") + key + " " + *t;
+        return {};
+    };
+    if (auto ok = entry("Producer", producer); !ok) {
+        return unexpected(ok.error());
+    }
+    if (auto ok = entry("Title", info.title); !ok) {
+        return unexpected(ok.error());
+    }
+    if (const std::string d = pdf_date(info.date); !d.empty()) {
+        out += " /CreationDate (" + d + ")";
+    }
+    if (auto ok = entry("Creator", info.creator); !ok) {
+        return unexpected(ok.error());
+    }
+    return out + " >>";
+}
+
+/// A finished page.
+struct Page {
+    std::string content{};
+    std::string resources{};
+    bool transparent{false};
+};
+
 }  // namespace
 
 Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
@@ -315,127 +616,121 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
     if (sheets.empty()) {
         return unexpected(Error{code::kSheetInvalid, "write_pdf: no sheet"});
     }
-    const FontMetrics& font = dejavu_sans();
-
-    // Content streams first: they find the glyphs the font objects list.
-    std::vector<std::string> contents;
-    std::vector<bool> page_has_text;
-    detail::GlyphSubset subset;
-    std::map<std::uint16_t, char32_t> used;  // subset id -> smallest char
+    // Content streams first: they find what the other objects list.
+    Shared shared;
+    std::vector<PageWriter> writers;
     for (const Sheet& sheet : sheets) {
         if (Expected<void> ok = detail::check_sheet(sheet); !ok) {
             return unexpected(ok.error());
         }
-        std::string cs = "0 G 0 g 0 J 1 j\n";
-        GState gs;
-        bool text = false;
+        writers.emplace_back(shared);
         for (const Item& item : sheet.items) {
-            if (!supported(item)) {
-                return unexpected(Error{
-                    code::kFormatUnsupported,
-                    "PDF output cannot draw colours, clipping, markers or "
-                    "bold text yet; save as SVG or PNG"});
+            if (Expected<void> ok = writers.back().add(item); !ok) {
+                return unexpected(ok.error());
             }
-            if (const auto* p = std::get_if<PathItem>(&item)) {
-                emit_path(cs, *p, gs);
-                continue;
-            }
-            Expected<detail::PlacedText> t =
-                detail::place_text(std::get<TextItem>(item));
-            if (!t) return unexpected(std::move(t).error());
-            for (std::size_t i = 0; i < t->glyphs.size(); ++i) {
-                t->glyphs[i] = subset.add(t->glyphs[i]);
-                auto [it, fresh] = used.emplace(t->glyphs[i], t->chars[i]);
-                if (!fresh && t->chars[i] < it->second) {
-                    it->second = t->chars[i];
-                }
-            }
-            text = text || !t->glyphs.empty();
-            emit_text(cs, *t);
         }
-        contents.push_back(std::move(cs));
-        page_has_text.push_back(text);
+    }
+    const Expected<std::string> info_dict = info_dictionary(info);
+    if (!info_dict) return unexpected(info_dict.error());
+
+    // Object numbers: 1 catalog, 2 pages, 3 info, then the fonts used, the
+    // marker shapes, the images, and a page and its content stream per sheet.
+    std::size_t next = 4;
+    std::array<std::size_t, kWeights.size()> font_at{};
+    for (std::size_t f = 0; f < kWeights.size(); ++f) {
+        if (shared.fonts[f].used.empty()) continue;
+        font_at[f] = next;
+        next += kFontObjects;
+    }
+    const std::size_t first_shape = next;
+    next += shared.shape_list.size();
+    std::vector<std::size_t> image_at;
+    std::vector<bool> image_see_through;
+    for (const ImageItem* im : shared.images) {
+        image_at.push_back(next);
+        image_see_through.push_back(detail::see_through(im->pixels));
+        next += image_see_through.back() ? 2u : 1u;
+    }
+    const std::size_t first_page = next;
+
+    std::vector<Page> pages;
+    for (PageWriter& w : writers) {
+        Page page{.content = w.finish()};
+        auto group = [&page](const char* key, const std::string& entries) {
+            if (entries.empty()) return;
+            page.resources += std::string(" /") + key + " <<" + entries +
+                              " >>";
+        };
+        std::string entries;
+        for (const std::size_t f : w.fonts) {
+            entries += " /F" + std::to_string(f + 1) + " " +
+                       std::to_string(font_at[f]) + " 0 R";
+        }
+        group("Font", entries);
+        entries.clear();
+        for (const int a : w.stroke_alphas) {
+            entries += " /S" + std::to_string(a) + " << /CA " +
+                       unit(static_cast<std::uint8_t>(a)) + " >>";
+        }
+        for (const int a : w.fill_alphas) {
+            entries += " /A" + std::to_string(a) + " << /ca " +
+                       unit(static_cast<std::uint8_t>(a)) + " >>";
+        }
+        page.transparent = !entries.empty() || w.see_through;
+        group("ExtGState", entries);
+        entries.clear();
+        for (const std::size_t m : w.shapes) {
+            entries += " /M" + std::to_string(m) + " " +
+                       std::to_string(first_shape + m - 1) + " 0 R";
+        }
+        for (const std::size_t m : w.images) {
+            entries += " /I" + std::to_string(m) + " " +
+                       std::to_string(image_at[m - 1]) + " 0 R";
+        }
+        group("XObject", entries);
+        pages.push_back(std::move(page));
     }
 
-    // Metadata (validated before anything is written).
-    Expected<std::string> producer =
-        text_string("CPlotPlot " + std::string(cplotplot::version()));
-    if (!producer) return unexpected(std::move(producer).error());
-    std::string info_dict = "<< /Producer " + *producer;
-    if (!info.title.empty()) {
-        Expected<std::string> t = text_string(info.title);
-        if (!t) return unexpected(std::move(t).error());
-        info_dict += " /Title " + *t;
-    }
-    if (const std::string d = pdf_date(info.date); !d.empty()) {
-        info_dict += " /CreationDate (" + d + ")";
-    }
-    if (!info.creator.empty()) {
-        Expected<std::string> t = text_string(info.creator);
-        if (!t) return unexpected(std::move(t).error());
-        info_dict += " /Creator " + *t;
-    }
-    info_dict += " >>";
-
-    // Object numbers: 1 catalog, 2 pages, 3 info, 4..8 font (when used),
-    // then a page and its content stream per sheet.
-    const bool has_font = !used.empty();
-    const std::size_t first_page = has_font ? 9 : 4;
     PdfBody pdf;
     pdf.dict(1, "<< /Type /Catalog /Pages 2 0 R >>");
     std::string kids;
-    for (std::size_t i = 0; i < sheets.size(); ++i) {
+    for (std::size_t i = 0; i < pages.size(); ++i) {
         if (i > 0) kids += " ";
         kids += std::to_string(first_page + 2 * i) + " 0 R";
     }
     pdf.dict(2, "<< /Type /Pages /Kids [" + kids + "] /Count " +
-                    std::to_string(sheets.size()) + " >>");
-    pdf.dict(3, info_dict);
-    if (has_font) {
-        const Expected<std::string> ttf =
-            detail::subset_truetype(dejavu_sans_ttf(), subset.glyphs());
-        if (!ttf) return unexpected(ttf.error());
-        const std::string base = pdf_name(
-            detail::subset_tag(*ttf) + "+" +
-            (font.postscript_name().empty() ? "DejaVuSans"
-                                            : font.postscript_name()));
-        pdf.dict(4, "<< /Type /Font /Subtype /Type0 /BaseFont " + base +
-                        " /Encoding /Identity-H /DescendantFonts [5 0 R] "
-                        "/ToUnicode 7 0 R >>");
-        pdf.dict(5, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont " +
-                        base +
-                        " /CIDSystemInfo << /Registry (Adobe) /Ordering "
-                        "(Identity) /Supplement 0 >> /FontDescriptor 6 0 R "
-                        "/CIDToGIDMap /Identity /W " +
-                        widths(used, subset.glyphs(), font) + " >>");
-        const auto& b = font.bbox();
-        // Flags 4: symbolic (glyphs outside the standard Latin set).
-        // StemV is required but not stored in TrueType: 80 is the usual
-        // stand-in for a book weight; viewers use the embedded font.
-        pdf.dict(6, "<< /Type /FontDescriptor /FontName " + base +
-                        " /Flags 4 /FontBBox [" + glyph_space(b[0], font) +
-                        " " + glyph_space(b[1], font) + " " +
-                        glyph_space(b[2], font) + " " +
-                        glyph_space(b[3], font) + "] /ItalicAngle " +
-                        detail::format_number(font.italic_angle(), 4) +
-                        " /Ascent " + glyph_space(font.ascender(), font) +
-                        " /Descent " + glyph_space(font.descender(), font) +
-                        " /CapHeight " + glyph_space(font.cap_height(), font) +
-                        " /StemV 80 /FontFile2 8 0 R >>");
-        pdf.stream(7, to_unicode_cmap(used));
-        pdf.stream(8, *ttf, "/Length1 " + std::to_string(ttf->size()));
+                    std::to_string(pages.size()) + " >>");
+    pdf.dict(3, *info_dict);
+    for (std::size_t f = 0; f < kWeights.size(); ++f) {
+        if (font_at[f] == 0) continue;
+        if (Expected<void> ok = write_font(pdf, font_at[f], kWeights[f],
+                                           shared.fonts[f]); !ok) {
+            return unexpected(ok.error());
+        }
     }
-    for (std::size_t i = 0; i < sheets.size(); ++i) {
+    for (std::size_t i = 0; i < shared.shape_list.size(); ++i) {
+        const auto& [content, box] = shared.shape_list[i];
+        pdf.stream(first_shape + i, content,
+                   "/Type /XObject /Subtype /Form /BBox [" + pt(box.x) +
+                       " " + pt(box.y) + " " + pt(box.x + box.width) + " " +
+                       pt(box.y + box.height) + "] /Resources << >>");
+    }
+    for (std::size_t i = 0; i < shared.images.size(); ++i) {
+        write_image(pdf, image_at[i], *shared.images[i],
+                    image_see_through[i]);
+    }
+    for (std::size_t i = 0; i < pages.size(); ++i) {
         const std::size_t page = first_page + 2 * i;
-        const std::string res = page_has_text[i]
-                                    ? "<< /Font << /F1 4 0 R >> >>"
-                                    : "<< >>";
-        pdf.dict(page, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " +
-                           pt(sheets[i].width_mm) + " " +
-                           pt(sheets[i].height_mm) + "] /Resources " + res +
-                           " /Contents " + std::to_string(page + 1) +
-                           " 0 R >>");
-        pdf.stream(page + 1, contents[i]);
+        // Opacity is mixed in RGB, whatever the device's colours are.
+        pdf.dict(page,
+                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " +
+                     pt(sheets[i].width_mm) + " " + pt(sheets[i].height_mm) +
+                     "] /Resources <<" + pages[i].resources + " >>" +
+                     (pages[i].transparent
+                          ? " /Group << /S /Transparency /CS /DeviceRGB >>"
+                          : "") +
+                     " /Contents " + std::to_string(page + 1) + " 0 R >>");
+        pdf.stream(page + 1, pages[i].content);
     }
     return pdf.finish(1, 3);
 }

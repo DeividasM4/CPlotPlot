@@ -3,14 +3,16 @@
 A plotting library for C++20. It writes figures to SVG, PDF and PNG files,
 with no Python, GPU or window system.
 
-**Status:** early. Line and scatter plots, linear and log axes, panels,
-legends and two themes work and write SVG and PNG. PDF for figures, images
-and more plot types follow; see [the roadmap](docs/ROADMAP.md).
+**Status:** early. Line and scatter plots, images with colour bars, linear
+and log axes, panels of different sizes, legends and two themes work and
+write SVG, PDF and PNG. More plot types follow; see
+[the roadmap](docs/ROADMAP.md).
 
 | Light | Dark |
 |---|---|
 | ![](docs/figures/lines_light.png) | ![](docs/figures/lines_dark.png) |
 | ![](docs/figures/spots_light.png) | ![](docs/figures/spots_dark.png) |
+| ![](docs/figures/beam_profile_turbo_light.png) | ![](docs/figures/beam_profile_turbo_dark.png) |
 
 [examples/reference_figures.cpp](examples/reference_figures.cpp) draws
 these. A figure in short:
@@ -29,6 +31,22 @@ if (auto saved = fig.save("mtf.svg"); !saved) {
     std::puts(saved.error().message.c_str());
 }
 auto pixels = fig.render({.dpi = 200});  // RGBA, e.g. for a texture
+```
+
+An image with a colour bar, and a cross-section above it that lines up
+with it. The values are given row by row:
+
+```cpp
+Figure fig({.width_mm = 120, .height_mm = 130});
+fig.gridspec(2, 1, {.height_ratios = {1, 4}});
+
+Axes& image = fig.subplot({.row = 1});
+image.imshow(values, rows, columns, {.extent = Extent{-5, 5, -5, 5},
+                                     .origin = Origin::Lower});
+image.colorbar({.label = "Irradiance (W/mm²)"});
+
+Axes& top = fig.subplot({.row = 0}, {.share_x = &image});
+top.plot(x, middle_row);
 ```
 
 Options are given in the order in which the struct declares them.

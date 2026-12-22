@@ -1,18 +1,16 @@
 /// @file
 /// The pixel renderer and the PNG writer. Oracles: covered areas worked out
-/// by hand, and a small PNG reader written from the specification.
+/// by hand, and the PNG reader of png_test_reader.hpp.
 
 #include <cplotplot/error.hpp>
 #include <cplotplot/image.hpp>
 
 #include <doctest/doctest.h>
 
-#define MINIZ_NO_STDIO
-#define MINIZ_NO_ARCHIVE_APIS
-#include <miniz.h>
+#include "png_test_reader.hpp"
+#include "stored_image.hpp"
 
 #include <cmath>
-#include <cstdlib>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -46,80 +44,8 @@ double area(const Image& im) {
     return sum / 255.0;
 }
 
-std::uint32_t u32(const std::string& s, std::size_t at) {
-    std::uint32_t v = 0;
-    for (std::size_t i = 0; i < 4; ++i) {
-        v = (v << 8) | static_cast<unsigned char>(s[at + i]);
-    }
-    return v;
-}
-
-/// Decode an 8-bit RGB or RGBA PNG (checks every CRC).
-Image decode(const std::string& png) {
-    REQUIRE(png.substr(0, 8) == "\x89PNG\r\n\x1A\n");
-    Image im;
-    std::size_t bpp = 0;
-    std::string packed;
-    for (std::size_t at = 8; at < png.size();) {
-        const std::size_t n = u32(png, at);
-        const std::string type = png.substr(at + 4, 4);
-        const std::string data = png.substr(at + 8, n);
-        const std::string crced = png.substr(at + 4, n + 4);
-        CHECK(u32(png, at + 8 + n) ==
-              mz_crc32(MZ_CRC32_INIT,
-                       reinterpret_cast<const unsigned char*>(crced.data()),
-                       crced.size()));
-        if (type == "IHDR") {
-            im.width = static_cast<int>(u32(data, 0));
-            im.height = static_cast<int>(u32(data, 4));
-            bpp = data[9] == 6 ? 4 : 3;
-        }
-        if (type == "IDAT") packed += data;
-        at += 12 + n;
-    }
-    const auto w = static_cast<std::size_t>(im.width);
-    const auto h = static_cast<std::size_t>(im.height);
-    std::vector<unsigned char> raw(h * (w * bpp + 1));
-    mz_ulong size = static_cast<mz_ulong>(raw.size());
-    REQUIRE(mz_uncompress(raw.data(), &size,
-                          reinterpret_cast<const unsigned char*>(
-                              packed.data()),
-                          static_cast<mz_ulong>(packed.size())) == MZ_OK);
-    REQUIRE(size == raw.size());
-    const std::size_t row = w * bpp;
-    std::vector<int> prev(row, 0), cur(row, 0);
-    for (std::size_t y = 0; y < h; ++y) {
-        const unsigned char* in = raw.data() + y * (row + 1);
-        for (std::size_t i = 0; i < row; ++i) {
-            const int a = i >= bpp ? cur[i - bpp] : 0;
-            const int b = prev[i];
-            const int c = i >= bpp ? prev[i - bpp] : 0;
-            int guess = 0;
-            switch (in[0]) {
-            case 1: guess = a; break;
-            case 2: guess = b; break;
-            case 3: guess = (a + b) / 2; break;
-            case 4: {
-                const int p = a + b - c;
-                const int pa = std::abs(p - a), pb = std::abs(p - b),
-                          pc = std::abs(p - c);
-                guess = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-                break;
-            }
-            default: break;
-            }
-            cur[i] = (in[1 + i] + guess) & 0xFF;
-        }
-        for (std::size_t x = 0; x < w; ++x) {
-            for (std::size_t k = 0; k < 4; ++k) {
-                im.rgba.push_back(static_cast<std::uint8_t>(
-                    k < bpp ? cur[x * bpp + k] : 255));
-            }
-        }
-        prev = cur;
-    }
-    return im;
-}
+using test::u32;
+using test::decode_png;
 
 }  // namespace
 
@@ -139,6 +65,14 @@ TEST_CASE("image: size, orientation and partly covered pixels") {
     CHECK(im.at(4, 4).a == 0);
     CHECK(im.at(1, 5).a == 0);
     CHECK(im.at(0, 4).a == 0);
+}
+
+TEST_CASE("image: the page fills the image to its last pixel") {
+    // 100.4 by 50.6 pixels, rounded to 100 by 51.
+    const Image im = draw({100.4, 50.6, {box(0, 0, 100.4, 50.6, {1, 2, 3})}});
+    CHECK(im.width == 100);
+    CHECK(im.height == 51);
+    CHECK(im.at(99, 50) == Color{1, 2, 3});
 }
 
 TEST_CASE("image: opacity mixes in sRGB, also over a transparent page") {
@@ -297,10 +231,166 @@ TEST_CASE("png: reads back to the same pixels, opaque or not") {
         REQUIRE(png.has_value());
         CHECK(png->find(pass == 0 ? std::string("\x08\x02", 2)
                                   : std::string("\x08\x06", 2)) == 24);
-        CHECK(decode(*png).rgba == im.rgba);
+        CHECK(decode_png(*png).rgba == im.rgba);
         // 200 dpi = 7874 pixels per metre.
         CHECK(u32(*png, png->find("pHYs") + 4) == 7874);
         CHECK(*write_png(draw(s, 200), 200) == *png);
         s.items.erase(s.items.begin());  // then without the background
     }
+}
+
+namespace {
+
+/// Pixels from a list of colours, first row at the top.
+Image pixels(int w, int h, const std::vector<Color>& c) {
+    Image im;
+    im.width = w;
+    im.height = h;
+    for (const Color v : c) im.rgba.insert(im.rgba.end(), {v.r, v.g, v.b, v.a});
+    return im;
+}
+
+const Color kRed{255, 0, 0}, kGreen{0, 255, 0}, kBlue{0, 0, 255};
+
+}  // namespace
+
+TEST_CASE("image item: orientation, averages and partly covered pixels") {
+    // 2 x 2 cells of 2 mm at one pixel per mm, lower left corner (1, 1).
+    ImageItem item;
+    item.pixels = pixels(2, 2, {kRed, kGreen, kBlue, {10, 20, 30}});
+    item.box = {1, 1, 4, 4};
+    Sheet s{6, 6, {item}};
+    Image im = draw(s);
+    CHECK(im.at(1, 1) == kRed);
+    CHECK(im.at(2, 2) == kRed);
+    CHECK(im.at(3, 2) == kGreen);
+    CHECK(im.at(2, 3) == kBlue);
+    CHECK(im.at(4, 4) == Color{10, 20, 30});
+    CHECK(im.at(0, 1).a == 0);
+    CHECK(im.at(5, 4).a == 0);
+    // Half a pixel to the right: the first column is half covered, and the
+    // pixel between red and green gets half of each.
+    item.box.x = 1.5;
+    s.items = {item};
+    im = draw(s);
+    CHECK(im.at(1, 1) == Color{255, 0, 0, 128});
+    CHECK(im.at(3, 1) == Color{128, 128, 0});
+    CHECK(im.at(5, 1) == Color{0, 255, 0, 128});
+}
+
+TEST_CASE("image item: a finer image is averaged, no row is left out") {
+    // 4 x 1 cells on 1 x 1 mm: one quarter each.
+    ImageItem item;
+    item.pixels = pixels(4, 1, {{200, 0, 0}, {0, 100, 0}, {0, 0, 40}, {4, 4, 4}});
+    item.box = {0, 0, 1, 1};
+    CHECK(draw({1, 1, {item}}).at(0, 0) == Color{51, 26, 11});
+    // 3 cells on 2 pixels: 2/3 of the first and 1/3 of the second.
+    item.pixels = pixels(3, 1, {{90, 0, 0}, {0, 90, 0}, {0, 0, 90}});
+    item.box = {0, 0, 2, 1};
+    const Image im = draw({2, 1, {item}});
+    CHECK(im.at(0, 0) == Color{60, 30, 0});
+    CHECK(im.at(1, 0) == Color{0, 30, 60});
+    // One white line in 1000 still shows: 255 / 100.
+    Image fine;
+    fine.width = 1;
+    fine.height = 1000;
+    fine.rgba.assign(4000, 0);
+    for (std::size_t i = 3; i < 4000; i += 4) fine.rgba[i] = 255;
+    fine.rgba[0] = fine.rgba[1] = fine.rgba[2] = 255;
+    item.pixels = fine;
+    item.box = {0, 0, 1, 10};
+    CHECK(draw({1, 10, {item}}).at(0, 0) == Color{3, 3, 3});
+}
+
+TEST_CASE("image item: opacity and clipping") {
+    // A transparent cell has no colour of its own: red stays red.
+    ImageItem item;
+    item.pixels = pixels(2, 1, {kRed, {0, 0, 0, 0}});
+    item.box = {0, 0, 1, 1};
+    CHECK(draw({1, 1, {item}}).at(0, 0) == Color{255, 0, 0, 128});
+    // Over white: 255 (1 - 0.4) = 153.
+    item.pixels = pixels(1, 1, {{255, 0, 0, 102}});
+    item.box = {0, 0, 4, 4};
+    CHECK(draw({4, 4, {box(0, 0, 4, 4, {255, 255, 255}), item}}).at(2, 2) ==
+          Color{255, 153, 153});
+    // The clip cuts at its exact edge and may lie outside.
+    item.pixels = pixels(1, 1, {kBlue});
+    item.clip = Rect{1.25, 0, 1.75, 4};
+    const Image im = draw({4, 4, {item}});
+    CHECK(im.at(0, 1).a == 0);
+    CHECK(im.at(1, 1).a == 191);  // 0.75 * 255
+    CHECK(im.at(2, 1) == kBlue);
+    CHECK(im.at(3, 1).a == 0);
+    item.clip = Rect{6, 0, 2, 2};
+    CHECK(area(draw({4, 4, {item}})) == 0.0);
+    // Larger than the page on all sides.
+    item.clip.reset();
+    item.box = {-10, -10, 30, 30};
+    CHECK(area(draw({4, 4, {item}})) == 16.0);
+}
+
+TEST_CASE("image item: refuses what does not fit together") {
+    ImageItem good;
+    good.pixels = pixels(1, 1, {kRed});
+    good.box = {0, 0, 1, 1};
+    auto refused = [](const ImageItem& i) {
+        const auto r = render_image({5, 5, {i}}, 100);
+        return !r.has_value() && r.error().code == code::kSheetInvalid;
+    };
+    CHECK_FALSE(refused(good));
+    ImageItem bad = good;
+    bad.pixels.width = 2;
+    CHECK(refused(bad));
+    bad = good;
+    bad.pixels = {};
+    CHECK(refused(bad));
+    bad = good;
+    bad.box.width = 0.0;
+    CHECK(refused(bad));
+    bad = good;
+    bad.box.x = std::nan("");
+    CHECK(refused(bad));
+}
+
+TEST_CASE("stored image: colour table, repeats and the small PNG") {
+    const Image four = pixels(2, 2, {kRed, kGreen, kRed, {0, 0, 0, 0}});
+    const auto p = detail::make_palette(four);
+    REQUIRE(p.has_value());
+    CHECK(p->colors == std::vector<Color>{kRed, kGreen, {0, 0, 0, 0}});
+    CHECK(p->index == std::string("\0\1\0\2", 4));
+    const std::string png = detail::small_png(four);
+    CHECK(static_cast<int>(png[25]) == 3);  // colour type: table
+    CHECK(decode_png(png).rgba == four.rgba);
+
+    const Image wide = detail::repeated(pixels(2, 1, {kRed, kBlue}), {2, 3});
+    CHECK(wide.width == 4);
+    CHECK(wide.height == 3);
+    CHECK(wide.rgba == pixels(4, 3, {kRed, kRed, kBlue, kBlue,
+                                     kRed, kRed, kBlue, kBlue,
+                                     kRed, kRed, kBlue, kBlue}).rgba);
+
+    // 256 colours fit a table, 257 do not.
+    std::vector<Color> many;
+    for (int i = 0; i < 257; ++i) {
+        many.push_back({static_cast<std::uint8_t>(i % 256),
+                        static_cast<std::uint8_t>(i / 256), 9});
+    }
+    const Image full = pixels(257, 1, many);
+    CHECK_FALSE(detail::make_palette(full).has_value());
+    CHECK(static_cast<int>(detail::small_png(full)[25]) == 2);  // RGB
+    CHECK(decode_png(detail::small_png(full)).rgba == full.rgba);
+    many.pop_back();
+    CHECK(detail::make_palette(pixels(256, 1, many)).has_value());
+
+    // Pixels of 0.45 mm become blocks of 5: 0.09 mm each.
+    ImageItem item;
+    item.pixels.width = 200;
+    item.pixels.height = 1;
+    item.box = {0, 0, 90, 10};
+    CHECK(detail::sharp_repeat(item).x == 5);
+    CHECK(detail::sharp_repeat(item).y == 1);  // no neighbour to blur with
+    item.pixels.width = 1500;  // at most 2048 pixels
+    CHECK(detail::sharp_repeat(item).x == 1);
+    item.pixels.width = 3;
+    CHECK(detail::sharp_repeat(item).x == 300);
 }

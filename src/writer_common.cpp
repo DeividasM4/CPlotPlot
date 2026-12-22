@@ -166,6 +166,24 @@ Expected<void> check_sheet(const Sheet& sheet) {
                                    ": marker position not finite or too "
                                    "large");
             }
+        } else if (const auto* g = std::get_if<ImageItem>(&item)) {
+            if (Expected<void> ok = check_clip(g->clip, i); !ok) return ok;
+            const Image& im = g->pixels;
+            if (im.width < 1 || im.height < 1 || im.width > kMaxImageSide ||
+                im.height > kMaxImageSide ||
+                std::int64_t{im.width} * im.height > kMaxImagePixels ||
+                im.rgba.size() != 4 * static_cast<std::size_t>(im.width) *
+                                      static_cast<std::size_t>(im.height)) {
+                return sheet_error("sheet item " + std::to_string(i) +
+                                   ": image without pixels, too large, or "
+                                   "size and data do not match");
+            }
+            if (!point_ok({g->box.x, g->box.y}) ||
+                !positive_ok(g->box.width) || !positive_ok(g->box.height)) {
+                return sheet_error("sheet item " + std::to_string(i) +
+                                   ": image rectangle not finite, too large "
+                                   "or not > 0");
+            }
         } else {
             const auto& t = std::get<TextItem>(item);
             if (Expected<void> ok = check_clip(t.clip, i); !ok) return ok;

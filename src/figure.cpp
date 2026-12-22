@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace cplotplot {
 
@@ -62,6 +63,15 @@ void Axes::scatter(std::span<const double> x, std::span<const double> y,
                              o.marker, o.marker_size_pt, o.opacity, false});
 }
 
+void Axes::imshow(std::span<const double> values, int rows, int columns,
+                  const ImageOptions& options) {
+    data_->images.push_back({copy(values), rows, columns, options});
+}
+
+void Axes::colorbar(const ColorbarOptions& options) {
+    data_->colorbar = options;
+}
+
 void Axes::set_xlim(double first, double last) {
     data_->x.limits.emplace(first, last);
 }
@@ -94,6 +104,32 @@ Figure::~Figure() = default;
 Figure::Figure(Figure&&) noexcept = default;
 Figure& Figure::operator=(Figure&&) noexcept = default;
 
+void Figure::gridspec(int rows, int columns, const GridOptions& options) {
+    if (data_->rows != 0 && (rows != data_->rows ||
+                             columns != data_->columns)) {
+        data_->bad_grid = true;
+    }
+    data_->rows = rows;
+    data_->columns = columns;
+    data_->share = options;
+    if (rows < 1 || columns < 1) data_->bad_grid = true;
+}
+
+Axes& Figure::subplot(const Cell& cell, const SubplotOptions& options) {
+    Axes* found = nullptr;
+    for (const auto& a : data_->axes) {
+        if (a->data_->cell == cell) found = a.get();
+    }
+    if (found == nullptr) {
+        data_->axes.push_back(std::unique_ptr<Axes>(new Axes));
+        found = data_->axes.back().get();
+        found->data_->cell = cell;
+    }
+    if (options.share_x != nullptr) found->data_->share_x = options.share_x;
+    if (options.share_y != nullptr) found->data_->share_y = options.share_y;
+    return *found;
+}
+
 Axes& Figure::subplot(int rows, int columns, int index) {
     if (data_->rows == 0) {
         data_->rows = rows;
@@ -102,13 +138,13 @@ Axes& Figure::subplot(int rows, int columns, int index) {
     if (rows != data_->rows || columns != data_->columns || rows < 1 ||
         columns < 1 || index < 0 || index >= rows * columns) {
         data_->bad_grid = true;
+        return subplot(Cell{.row = -1, .column = index});
     }
-    for (const auto& a : data_->axes) {
-        if (a->data_->index == index) return *a;
-    }
-    data_->axes.push_back(std::unique_ptr<Axes>(new Axes));
-    data_->axes.back()->data_->index = index;
-    return *data_->axes.back();
+    return subplot(Cell{.row = index / columns, .column = index % columns});
+}
+
+void Figure::readout(const Cell& cell, std::vector<Readout> values) {
+    data_->readouts.emplace_back(cell, std::move(values));
 }
 
 AxesGrid Figure::subplots(int rows, int columns, const GridOptions& options) {
@@ -134,6 +170,14 @@ Expected<std::string> Figure::to_svg(const SaveOptions& options) const {
     return write_svg(*sheet, {.text = options.svg_text});
 }
 
+Expected<std::string> Figure::to_pdf(const SaveOptions& options) const {
+    Expected<Sheet> sheet = to_sheet();
+    if (!sheet) return unexpected(sheet.error());
+    std::vector<Sheet> pages;
+    pages.push_back(std::move(*sheet));
+    return write_pdf(pages, options.pdf);
+}
+
 Expected<Image> Figure::render(const SaveOptions& options) const {
     const Expected<Sheet> sheet = to_sheet();
     if (!sheet) return unexpected(sheet.error());
@@ -146,15 +190,15 @@ Expected<void> Figure::save(const std::filesystem::path& path,
     for (char& c : ending) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    if (ending != ".svg" && ending != ".png") {
-        return unexpected(Error{
-            code::kFormatUnsupported,
-            ending == ".pdf"
-                ? "figures cannot be saved as PDF yet; use .svg or .png"
-                : "the file name must end in .svg or .png: " + name(path)});
+    if (ending != ".svg" && ending != ".pdf" && ending != ".png") {
+        return unexpected(Error{code::kFormatUnsupported,
+                                "the file name must end in .svg, .pdf or "
+                                ".png: " + name(path)});
     }
-    const Expected<std::string> bytes =
-        ending == ".svg" ? to_svg(options) : png_bytes(*this, options);
+    const Expected<std::string> bytes = ending == ".svg" ? to_svg(options)
+                                        : ending == ".pdf"
+                                            ? to_pdf(options)
+                                            : png_bytes(*this, options);
     if (!bytes) return unexpected(bytes.error());
     return write_file(path, *bytes);
 }
