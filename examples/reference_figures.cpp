@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
     for (const bool dark : {false, true}) {
         const Theme theme = dark ? themes::dark() : themes::light();
         const std::string suffix = dark ? "_dark" : "_light";
-        for (const char* ending : {".svg", ".png"}) {
+        for (const char* ending : {".svg", ".pdf", ".png"}) {
             const auto a = lines(theme).save(out / ("lines" + suffix + ending));
             const auto b = spots(theme).save(out / ("spots" + suffix + ending));
             for (const auto* r : {&a, &b}) {

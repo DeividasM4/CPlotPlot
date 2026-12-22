@@ -480,7 +480,12 @@ TEST_CASE("figure: files, and the same bytes every time") {
     CHECK(im.height == 197);  // 50 / 25.4 * 100
     CHECK(im.at(0, 0) == Color{255, 255, 255});
     CHECK(f.render({.dpi = 100})->rgba == im.rgba);
-    CHECK(f.save(dir / "a.pdf").error().code == code::kFormatUnsupported);
+    REQUIRE(f.save(dir / "a.pdf", {.pdf = {.title = "T"}}).has_value());
+    CHECK(read(dir / "a.pdf") == *f.to_pdf({.pdf = {.title = "T"}}));
+    CHECK(read(dir / "a.pdf").find("/Title (T)") != std::string::npos);
+    // The page is 80 mm by 50 mm.
+    CHECK(read(dir / "a.pdf").find("/MediaBox [0 0 226.7717 141.7323]") !=
+          std::string::npos);
     CHECK(f.save(dir / "a").error().code == code::kFormatUnsupported);
     CHECK(f.save(dir / "no" / "such" / "a.svg").error().code ==
           code::kIoFailed);

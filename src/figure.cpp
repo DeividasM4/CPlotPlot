@@ -134,6 +134,14 @@ Expected<std::string> Figure::to_svg(const SaveOptions& options) const {
     return write_svg(*sheet, {.text = options.svg_text});
 }
 
+Expected<std::string> Figure::to_pdf(const SaveOptions& options) const {
+    Expected<Sheet> sheet = to_sheet();
+    if (!sheet) return unexpected(sheet.error());
+    std::vector<Sheet> pages;
+    pages.push_back(std::move(*sheet));
+    return write_pdf(pages, options.pdf);
+}
+
 Expected<Image> Figure::render(const SaveOptions& options) const {
     const Expected<Sheet> sheet = to_sheet();
     if (!sheet) return unexpected(sheet.error());
@@ -146,15 +154,15 @@ Expected<void> Figure::save(const std::filesystem::path& path,
     for (char& c : ending) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    if (ending != ".svg" && ending != ".png") {
-        return unexpected(Error{
-            code::kFormatUnsupported,
-            ending == ".pdf"
-                ? "figures cannot be saved as PDF yet; use .svg or .png"
-                : "the file name must end in .svg or .png: " + name(path)});
+    if (ending != ".svg" && ending != ".pdf" && ending != ".png") {
+        return unexpected(Error{code::kFormatUnsupported,
+                                "the file name must end in .svg, .pdf or "
+                                ".png: " + name(path)});
     }
-    const Expected<std::string> bytes =
-        ending == ".svg" ? to_svg(options) : png_bytes(*this, options);
+    const Expected<std::string> bytes = ending == ".svg" ? to_svg(options)
+                                        : ending == ".pdf"
+                                            ? to_pdf(options)
+                                            : png_bytes(*this, options);
     if (!bytes) return unexpected(bytes.error());
     return write_file(path, *bytes);
 }

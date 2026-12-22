@@ -5,10 +5,12 @@
 /// sharing no code with the writer: it locates `startxref`, reads the
 /// classic cross-reference table, returns objects and stream data by
 /// number and maps glyph codes through a ToUnicode CMap. It understands
-/// only what the writer is specified to produce (no object streams, no
-/// compression) and fails a doctest REQUIRE on anything else.
+/// only what the writer is specified to produce (no object streams, every
+/// stream packed with FlateDecode, unpacked here with miniz) and fails a doctest REQUIRE on anything else.
 
 #include <doctest/doctest.h>
+
+#include <miniz.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -110,7 +112,24 @@ inline std::size_t dict_ref(std::string_view dict, std::string_view key) {
     return n;
 }
 
-/// The data of stream object @p n: exactly /Length bytes after
+/// Unpack a zlib stream.
+inline std::string inflate(std::string_view packed) {
+    std::string out;
+    for (std::size_t room = 4 * packed.size() + 1000;; room *= 4) {
+        out.resize(room);
+        auto size = static_cast<mz_ulong>(room);
+        const int status = mz_uncompress(
+            reinterpret_cast<unsigned char*>(out.data()), &size,
+            reinterpret_cast<const unsigned char*>(packed.data()),
+            static_cast<mz_ulong>(packed.size()));
+        if (status == MZ_BUF_ERROR && room < (std::size_t{1} << 28)) continue;
+        REQUIRE(status == MZ_OK);
+        out.resize(size);
+        return out;
+    }
+}
+
+/// The unpacked data of stream object @p n: exactly /Length bytes after
 /// "stream\n", followed by "\nendstream".
 inline std::string stream(const PdfDoc& d, std::size_t n) {
     const std::string obj = object(d, n);
@@ -120,7 +139,9 @@ inline std::string stream(const PdfDoc& d, std::size_t n) {
     const std::size_t data = s + 10;
     REQUIRE(obj.size() >= data + len + 11);
     REQUIRE(obj.compare(data + len, 11, "\nendstream\n") == 0);
-    return obj.substr(data, len);
+    REQUIRE(obj.substr(0, s).find("/Filter /FlateDecode") !=
+            std::string::npos);
+    return inflate(std::string_view(obj).substr(data, len));
 }
 
 inline std::uint32_t hex_value(std::string_view h) {

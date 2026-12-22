@@ -341,7 +341,7 @@ TEST_CASE("pdf: font objects embed the glyphs used, with W widths") {
         CHECK(t::outline(sub, i + 1) == want);
         CHECK(t::metrics(sub, i + 1) == t::metrics(full, g));
     }
-    CHECK(d.bytes.size() < 17000);  // 762 kB with the full font
+    CHECK(d.bytes.size() < 12000);  // 762 kB with the full font
 }
 
 TEST_CASE("pdf: byte-identical output, also from concurrent threads") {
@@ -457,29 +457,171 @@ TEST_CASE("pdf: refusals") {
     CHECK(code_of({make_sheet(PageFormat::A4)}, in) == code::kTextInvalid);
 }
 
-TEST_CASE("pdf: refuses what it cannot draw yet") {
-    const PathItem line = polyline(std::vector<Point>{{1, 1}, {5, 5}}, false,
-                                   Stroke{}, "");
-    auto refused = [](Item item) {
-        Sheet s = make_sheet(PageFormat::A4);
-        s.items.push_back(std::move(item));
-        const auto r = write_pdf({s}, {});
-        return !r.has_value() && r.error().code == code::kFormatUnsupported;
-    };
-    CHECK_FALSE(refused(line));
-    PathItem red = line;
-    red.stroke->color = Color{255, 0, 0};
-    CHECK(refused(red));
-    PathItem clear = line;
-    clear.stroke->color.a = 128;
-    CHECK(refused(clear));
-    PathItem clipped = line;
-    clipped.clip = Rect{0, 0, 3, 3};
-    CHECK(refused(clipped));
-    TextItem bold;
-    bold.text = "A";
-    CHECK_FALSE(refused(bold));
+namespace {
+
+/// The first page of a sheet: its dictionary and its content.
+struct OnePage {
+    t::PdfDoc doc;
+    std::string dict, content;
+};
+
+OnePage one_page(std::vector<Item> items) {
+    Sheet s = make_sheet(PageFormat::A4);
+    s.items = std::move(items);
+    OnePage p{t::read_pdf(write({s})), {}, {}};
+    p.dict = t::object(p.doc, pages(p.doc).at(0));
+    p.content = t::stream(p.doc, t::dict_ref(p.dict, "/Contents "));
+    return p;
+}
+
+bool has(const std::string& s, const std::string& part) {
+    return s.find(part) != std::string::npos;
+}
+
+std::size_t count(const std::string& s, const std::string& part) {
+    std::size_t n = 0;
+    for (std::size_t i = s.find(part); i != std::string::npos;
+         i = s.find(part, i + 1)) {
+        ++n;
+    }
+    return n;
+}
+
+/// A line of one inch, which is 72 pt.
+PathItem ruler() {
+    return polyline(std::vector<Point>{{0, 0}, {25.4, 0}}, false, Stroke{},
+                    "");
+}
+
+const std::string kStart = "0 G 0 g 0 J 1 j\n";
+
+}  // namespace
+
+TEST_CASE("pdf: colours and opacity") {
+    PathItem a = ruler();
+    a.stroke = Stroke{.width_mm = 25.4, .color = {255, 51, 0}};
+    PathItem b = a;
+    b.stroke->color.a = 102;  // 0.4
+    // 51 / 255 = 0.2. The width and the dash are set once.
+    const OnePage p = one_page({a, b, a});
+    CHECK(p.content == kStart +
+                           "1 0.2 0 RG\n72 w\n[] 0 d\n0 0 m\n72 0 l\nS\n"
+                           "/S102 gs\n0 0 m\n72 0 l\nS\n"
+                           "/S255 gs\n0 0 m\n72 0 l\nS\n");
+    CHECK(has(p.dict, "/S102 << /CA 0.4 >>"));
+    CHECK(has(p.dict, "/S255 << /CA 1 >>"));
+    CHECK(has(p.dict, "/Group << /S /Transparency /CS /DeviceRGB >>"));
+    CHECK_FALSE(has(one_page({a}).dict, "/Group"));
+
+    // Areas use the other set of operators.
+    PathItem area = polyline(std::vector<Point>{{0, 0}, {25.4, 0}, {0, 25.4}},
+                             true, Stroke{}, "");
+    area.fill = Color{0, 0, 255, 51};
+    area.stroke.reset();
+    const OnePage q = one_page({area});
+    CHECK(q.content == kStart + "0 0 1 rg\n/A51 gs\n"
+                                "0 0 m\n72 0 l\n0 72 l\nh f\n");
+    CHECK(has(q.dict, "/A51 << /ca 0.2 >>"));
+}
+
+TEST_CASE("pdf: a see-through outline keeps the area under it") {
+    PathItem p = polyline(std::vector<Point>{{0, 0}, {25.4, 0}, {0, 25.4}},
+                          true, Stroke{.width_mm = 2.54}, "");
+    p.fill = Color{255, 0, 0};
+    CHECK(count(one_page({p}).content, "h B\n") == 1);
+    p.stroke->color.a = 128;
+    const std::string cs = one_page({p}).content;
+    CHECK_FALSE(has(cs, "h B\n"));
+    CHECK(cs.find("h f\n") < cs.find("h S\n"));
+    CHECK(count(cs, "h S\n") == 1);
+}
+
+TEST_CASE("pdf: dash offset, line ends and corners") {
+    PathItem a = ruler();
+    a.stroke = Stroke{.width_mm = 25.4, .dash_mm = {25.4, 12.7},
+                      .dash_offset_mm = 6.35, .cap = LineCap::Round,
+                      .join = LineJoin::Miter};
+    PathItem b = ruler();
+    b.stroke->width_mm = 25.4;
+    CHECK(one_page({a, b}).content ==
+          kStart + "72 w\n[72 36] 18 d\n1 J\n0 j 4 M\n0 0 m\n72 0 l\nS\n"
+                   "[] 0 d\n0 J\n1 j\n0 0 m\n72 0 l\nS\n");
+}
+
+TEST_CASE("pdf: clipping wraps neighbours and restores the state") {
+    PathItem a = ruler();
+    a.stroke = Stroke{.width_mm = 25.4, .color = {255, 0, 0}};
+    a.clip = Rect{25.4, 50.8, 12.7, 6.35};
+    PathItem b = a;
+    b.clip.reset();
+    // The colour is set again after the clip has ended.
+    CHECK(one_page({a, a, b}).content ==
+          kStart + "q 72 144 36 18 re W n\n"
+                   "1 0 0 RG\n72 w\n[] 0 d\n0 0 m\n72 0 l\nS\n"
+                   "0 0 m\n72 0 l\nS\nQ\n"
+                   "1 0 0 RG\n72 w\n[] 0 d\n0 0 m\n72 0 l\nS\n");
+    // An open clip ends with the page.
+    CHECK(one_page({a}).content.ends_with("S\nQ\n"));
+}
+
+TEST_CASE("pdf: a marker shape is stored once and drawn at each position") {
+    PathItem shape = polyline(
+        std::vector<Point>{{-1, -1}, {1, -1}, {0, 1.54}}, true, Stroke{}, "");
+    shape.stroke.reset();
+    shape.fill = Color{0, 255, 0};
+    MarkerItem m{shape, {{25.4, 50.8}, {76.2, 25.4}}, {}, ""};
+    MarkerItem other = m;
+    other.shape.fill = Color{0, 0, 255};  // same outline, other colour
+    other.at = {{0, 0}};
+    const OnePage p = one_page({m, other});
+    CHECK(p.content == kStart + "0 1 0 rg\nq 1 0 0 1 72 144 cm /M1 Do Q\n"
+                                "q 1 0 0 1 216 72 cm /M1 Do Q\n"
+                                "0 0 1 rg\nq 1 0 0 1 0 0 cm /M1 Do Q\n");
+    CHECK(count(p.doc.bytes, "/Subtype /Form") == 1);
+    const std::size_t form = t::dict_ref(p.dict, "/XObject << /M1 ");
+    // 1 mm = 2.8346 pt, 1.54 mm = 4.3654 pt.
+    CHECK(t::stream(p.doc, form) == "-2.8346 -2.8346 m\n2.8346 -2.8346 l\n"
+                                    "0 4.3654 l\nh f\n");
+    CHECK(has(t::object(p.doc, form),
+              "/BBox [-2.8346 -2.8346 2.8346 4.3654]"));
+    // With a line around it, the box leaves room for the sharp corners.
+    m.shape.stroke = Stroke{.width_mm = 0.5, .join = LineJoin::Miter};
+    const OnePage q = one_page({m});
+    CHECK(has(t::object(q.doc, t::dict_ref(q.dict, "/XObject << /M1 ")),
+              "/BBox [-5.6693 -5.6693 5.6693 7.2]"));
+    // Nothing to draw, nothing written.
+    CHECK(one_page({MarkerItem{shape, {}, {}, ""}}).content == kStart);
+}
+
+TEST_CASE("pdf: bold text has a font of its own") {
+    TextItem regular;
+    regular.text = "Wide";
+    regular.color = Color{255, 0, 0};
+    TextItem bold = regular;
+    bold.text = "Bold";
     bold.weight = FontWeight::Bold;
-    CHECK(refused(bold));
-    CHECK(refused(MarkerItem{line, {{1, 1}}, {}, ""}));
+    const OnePage p = one_page({regular, bold});
+    CHECK(has(p.dict, "/Font << /F1 4 0 R /F2 9 0 R >>"));
+    CHECK(count(p.content, "1 0 0 rg\n") == 1);
+    const std::string font = t::object(p.doc, 9);
+    CHECK(has(font, "+DejaVuSans-Bold "));
+    const auto tok = t::tokens(p.content);
+    const std::size_t second = find_tok(tok, "Tj", find_tok(tok, "Tj") + 1);
+    CHECK(decode_tj(tok[second - 1],
+                    t::to_unicode(t::stream(
+                        p.doc, t::dict_ref(font, "/ToUnicode ")))) ==
+          U"Bold");
+    // The outlines come from the bold font.
+    const std::string desc = t::object(p.doc, 11);
+    const std::string ttf =
+        t::stream(p.doc, t::dict_ref(desc, "/FontFile2 "));
+    t::check_sfnt(ttf);
+    const auto ref = dejavu_sans_bold_ttf();
+    std::string want =
+        t::outline(t::sfnt_tables(std::string(ref.begin(), ref.end())),
+                   builtin_font(FontWeight::Bold).glyph(U'B'));
+    want.resize((want.size() + 3) / 4 * 4);
+    CHECK(t::outline(t::sfnt_tables(ttf), 1) == want);
+    // Bold alone takes the first free object numbers.
+    CHECK(has(one_page({bold}).dict, "/Font << /F2 4 0 R >>"));
 }

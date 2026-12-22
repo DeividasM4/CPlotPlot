@@ -4,8 +4,8 @@ A plotting library for C++20. It writes figures to SVG, PDF and PNG files,
 with no Python, GPU or window system.
 
 **Status:** early. Line and scatter plots, linear and log axes, panels,
-legends and two themes work and write SVG and PNG. PDF for figures, images
-and more plot types follow; see [the roadmap](docs/ROADMAP.md).
+legends and two themes work and write SVG, PDF and PNG. Images and more
+plot types follow; see [the roadmap](docs/ROADMAP.md).
 
 | Light | Dark |
 |---|---|

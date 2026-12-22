@@ -1,4 +1,4 @@
-// miniz for image_test: the library keeps its own copy private.
+// miniz for the tests: the library keeps its own copy private.
 #define MINIZ_NO_STDIO
 #define MINIZ_NO_ARCHIVE_APIS
 #if defined(_MSC_VER)

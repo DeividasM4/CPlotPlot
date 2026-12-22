@@ -16,6 +16,7 @@
 
 #include <cplotplot/expected.hpp>
 #include <cplotplot/image.hpp>
+#include <cplotplot/pdf.hpp>
 #include <cplotplot/sheet.hpp>
 #include <cplotplot/style.hpp>
 #include <cplotplot/svg.hpp>
@@ -216,6 +217,7 @@ struct FigureOptions {
 struct SaveOptions {
     double dpi{200.0};                ///< Pixels per inch (PNG, image).
     SvgText svg_text{SvgText::Outlines};  ///< How SVG files hold text.
+    PdfInfo pdf{};  ///< Title, date and program stored in PDF files.
 };
 
 /// A page with one or more panels. Spacing is automatic: labels, titles
@@ -256,12 +258,18 @@ public:
     /// @return The document, or to_sheet()'s errors.
     [[nodiscard]] Expected<std::string> to_svg(
         const SaveOptions& options = {}) const;
+    /// The figure as a PDF file.
+    /// @param options `pdf` applies.
+    /// @return The file bytes, or write_pdf()'s and to_sheet()'s errors.
+    [[nodiscard]] Expected<std::string> to_pdf(
+        const SaveOptions& options = {}) const;
     /// The figure as pixels, for example for a texture.
     /// @param options `dpi` applies.
     /// @return The image, `image.invalid`, or to_sheet()'s errors.
     [[nodiscard]] Expected<Image> render(
         const SaveOptions& options = {}) const;
-    /// Write a file; its ending chooses the format: .svg or .png.
+    /// Write a file; its ending chooses the format: .svg, .pdf or
+    /// .png.
     /// @param path    The file; replaced when it exists.
     /// @param options Resolution and text.
     /// @return Success, `format.unsupported` for another ending,

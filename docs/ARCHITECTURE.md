@@ -43,9 +43,7 @@ Still missing:
 
 | Missing | Needed in |
 |---|---|
-| Colour, clipping, markers and bold text in PDF; until then `write_pdf` refuses such a sheet | milestone 2 |
 | Images in the display list | milestone 2 |
-| PDF compression | milestone 2 |
 
 ## Public API
 - matplotlib's names (`plot`, `imshow`, `set_xlabel`), options as structs

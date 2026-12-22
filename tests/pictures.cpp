@@ -187,14 +187,18 @@ int main(int argc, char** argv) {
     const std::filesystem::path out = argc > 1 ? argv[1] : ".";
     const Sheet card = test_card();
     const auto svg = write_svg(card);
+    const auto pdf = write_pdf({card}, {.title = "Display list test card"});
     const auto image = render_image(card, 200);
-    if (!svg || !image) {
-        std::fprintf(stderr, "%s\n", (!svg ? svg.error() : image.error())
+    if (!svg || !pdf || !image) {
+        std::fprintf(stderr, "%s\n", (!svg   ? svg.error()
+                                       : !pdf ? pdf.error()
+                                              : image.error())
                                          .message.c_str());
         return 1;
     }
     const auto png = write_png(*image, 200);
     if (!png || !write(out / "test_card.svg", *svg) ||
+        !write(out / "test_card.pdf", *pdf) ||
         !write(out / "test_card.png", *png)) {
         std::fprintf(stderr, "cannot write to %s\n", out.string().c_str());
         return 1;
