@@ -329,7 +329,8 @@ TEST_CASE("histogram: bins that cannot be used") {
           Bins{.edges = {1.0, 1.0}}, Bins{.edges = {0.0, kNan}},
           Bins{.edges = {0.0, kNan, 1.0}},
           Bins{.count = 3, .edges = {0.0, 1.0}},
-          Bins{.range = std::pair{1.0, 0.0}}, Bins{.range = std::pair{0.0, kNan}}}) {
+          Bins{.range = std::pair{1.0, 0.0}},
+          Bins{.range = std::pair{0.0, kNan}}}) {
         const auto h = histogram(v, bad);
         REQUIRE_FALSE(h);
         CHECK(h.error().code == code::kBinsInvalid);
