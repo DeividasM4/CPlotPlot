@@ -379,6 +379,9 @@ public:
     /// with a label, where they cover least data.
     /// @param angle The angle [degrees].
     void set_rlabel_position_deg(double angle);
+    /// Draw the numbers of the rings over the data or behind them.
+    /// @param above Default: true.
+    void set_rlabels_above(bool above);
     /// Place the lines from the centre and their labels yourself. Default:
     /// every 45 degrees.
     /// @param angles The angles [degrees].

@@ -524,6 +524,21 @@ void PolarLayout::draw_series(const Series& s, Color color) {
     if (!m.at.empty()) drawing_.sheet_.items.emplace_back(std::move(m));
 }
 
+void PolarLayout::draw_numbers() {
+    std::vector<Item>& items = drawing_.sheet_.items;
+    const std::vector<Rect> numbers = number_boxes(number_way());
+    for (std::size_t i = 0; i < numbers.size(); ++i) {
+        const Rect& b = numbers[i];
+        if (!(b.width > 0.0)) continue;
+        items.emplace_back(filled(rectangle(b), theme_.legend_background,
+                                  "number-panel"));
+        drawing_.text({b.x + 0.5 * b.width, b.y + 0.5 * b.height},
+                      theme_.tick_size_pt, rings_.labels[i],
+                      theme_.tick_text, HAlign::Center, VAlign::Middle,
+                      "number-r");
+    }
+}
+
 void PolarLayout::draw() {
     std::vector<Item>& items = drawing_.sheet_.items;
     items.emplace_back(
@@ -547,6 +562,7 @@ void PolarLayout::draw() {
             }
         }
     }
+    if (!plot_.numbers_above) draw_numbers();
     for (std::size_t i = 0; i < plot_.series.size(); ++i) {
         draw_series(plot_.series[i], colors_[i]);
     }
@@ -555,17 +571,7 @@ void PolarLayout::draw() {
                Stroke{.width_mm = theme_.frame_width_pt * kMmPerPt,
                       .color = theme_.frame},
                std::nullopt, "circle"));
-    const std::vector<Rect> numbers = number_boxes(number_way());
-    for (std::size_t i = 0; i < numbers.size(); ++i) {
-        const Rect& b = numbers[i];
-        if (!(b.width > 0.0)) continue;
-        items.emplace_back(filled(rectangle(b), theme_.legend_background,
-                                  "number-panel"));
-        drawing_.text({b.x + 0.5 * b.width, b.y + 0.5 * b.height},
-                      theme_.tick_size_pt, rings_.labels[i],
-                      theme_.tick_text, HAlign::Center, VAlign::Middle,
-                      "number-r");
-    }
+    if (plot_.numbers_above) draw_numbers();
     double left = centre_.x - radius_;
     double top = centre_.y + radius_;
     for (const AngleLabel& l : labels_) {

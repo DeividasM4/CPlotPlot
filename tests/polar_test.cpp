@@ -201,6 +201,35 @@ TEST_CASE("ticks: outward goes to the next multiples of a step") {
     CHECK(detail::outward(0.0, 0.3, 3).high == 0.3);  // stays
 }
 
+TEST_CASE("polar: ring numbers over the data or behind them") {
+    Figure f;
+    PolarAxes& ax = f.polar(1, 1, 0);
+    ax.plot(turn(90), Values(91, 0.6));
+    auto order = [&f](const std::string& tag) {
+        const Sheet s = sheet(f);
+        std::size_t last = 0;
+        for (std::size_t i = 0; i < s.items.size(); ++i) {
+            std::visit([&](const auto& item) {
+                if (item.tag == tag) last = i;
+            }, s.items[i]);
+        }
+        return last;
+    };
+    const Sheet before = sheet(f);
+    CHECK(order("number-r") > order("line"));
+    ax.set_rlabels_above(false);
+    CHECK(order("number-r") < order("line"));
+    CHECK(order("number-r") > order("ring"));
+    // The same numbers in the same places.
+    const auto a = texts(before, "number-r"), b = texts(sheet(f), "number-r");
+    REQUIRE(a.size() == b.size());
+    REQUIRE_FALSE(a.empty());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].text == b[i].text);
+        CHECK(a[i].at == b[i].at);
+    }
+}
+
 TEST_CASE("polar: shares the grid with other panels") {
     Figure f({.width_mm = 160, .height_mm = 70});
     f.subplot(1, 2, 0).plot(Values{0, 1}, Values{0, 1}, {.label = "A"});

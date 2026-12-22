@@ -39,6 +39,7 @@
 | D-33 | 2026-12-22 | `axvline()` and `axhline()` with a text beside the line; `Loc::OutsideBelow` for legends | The reference figures need them |
 | D-34 | 2026-12-22 | Round panels are a class of their own, `PolarAxes`; data in radians, ticks in degrees | What a round panel cannot do does not compile |
 | D-35 | 2026-12-22 | The outer circle of a polar plot is a round value, without a margin. Approved by the owner from the rendered figure | Looks cleaner; the reference has two circles close together. A line along the circle reaches over it by half its width; `set_rlim()` gives it room |
+| D-36 | 2026-12-22 | Ring numbers are drawn over the data; `set_rlabels_above(false)` puts them behind | The owner likes the default and asked for the switch |
 
 ## Open (recommendation first)
 

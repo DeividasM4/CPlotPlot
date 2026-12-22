@@ -98,6 +98,7 @@ struct PolarPlot {
     std::optional<std::vector<double>> angles;  ///< [degrees]
     std::vector<std::string> angle_labels;
     std::optional<double> number_angle;  ///< [degrees]
+    bool numbers_above{true};            ///< Over the data.
     ThetaZero zero{ThetaZero::East};
     ThetaDirection direction{ThetaDirection::CounterClockwise};
     std::string title;

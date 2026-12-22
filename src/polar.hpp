@@ -60,6 +60,7 @@ private:
     [[nodiscard]] LegendBox legend_box() const;
     void ring_ticks(int intervals);
     void angle_ticks();
+    void draw_numbers();
     void draw_series(const Series& s, Color color);
 
     const PolarPlot& plot_;

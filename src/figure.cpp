@@ -214,6 +214,9 @@ void PolarAxes::set_rticks(std::vector<double> values,
 void PolarAxes::set_rlabel_position_deg(double angle) {
     plot_->number_angle = angle;
 }
+void PolarAxes::set_rlabels_above(bool above) {
+    plot_->numbers_above = above;
+}
 void PolarAxes::set_thetaticks_deg(std::vector<double> angles,
                                    std::vector<std::string> labels) {
     plot_->angles = std::move(angles);
