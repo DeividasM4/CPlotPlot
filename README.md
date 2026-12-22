@@ -53,6 +53,6 @@ target_link_libraries(my_app PRIVATE CPlotPlot::cplotplot)
 
 ## Licence
 
-CPlotPlot is under the [MIT licence](LICENSE). The bundled font and the test
-framework keep their own licences, listed in
+CPlotPlot is under the [MIT licence](LICENSE). The bundled font, the colour
+maps and the test framework keep their own licences, listed in
 [third_party/README.md](third_party/README.md).
