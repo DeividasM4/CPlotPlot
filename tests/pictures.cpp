@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -405,6 +406,102 @@ Figure legends() {
     return fig;
 }
 
+/// Stacked and horizontal bars, long names, a log scale.
+Figure bar_kinds(const Theme& theme) {
+    Figure fig({.width_mm = 200, .height_mm = 150, .theme = theme});
+    const std::vector<std::string> years{"2021", "2022", "2023", "2024"};
+    const std::vector<double> a{3, 4, 2.5, 5}, b{2, 1.5, 3, 2},
+        c{-1, -2, -0.5, -1.5}, d{4, 5, 4.5, 6};
+    Axes& stack = fig.subplot(2, 2, 0);
+    stack.bar(years, a, {.label = "Glass"});
+    stack.bar(years, b, {.label = "Metal", .stacked = true});
+    stack.bar(years, c, {.label = "Returned", .stacked = true});
+    stack.bar(years, d, {.label = "Planned"});
+    stack.set_title("Stacked, beside another series");
+    stack.set_ylabel("Parts (1000)");
+    stack.legend({.loc = Loc::OutsideBelow});
+
+    Axes& flat = fig.subplot(2, 2, 1);
+    const std::vector<std::string> parts{"Front lens", "Second lens",
+                                         "Mirror", "Detector window"};
+    flat.barh(parts, a, {.label = "Tilt"});
+    flat.barh(parts, b, {.label = "Decentre"});
+    flat.set_title("barh");
+    flat.set_xlabel("Share of the error (%)");
+    flat.legend();
+
+    Axes& names = fig.subplot(2, 2, 2);
+    std::vector<std::string> many;
+    std::vector<double> v;
+    for (int i = 0; i < 12; ++i) {
+        many.push_back("Component " + std::to_string(i + 1));
+        v.push_back(1.0 + 0.5 * ((i * 5) % 7));
+    }
+    names.bar(many, v);
+    names.set_title("Long names");
+
+    Axes& log = fig.subplot(2, 2, 3);
+    const std::vector<double> x{10, 20, 30, 40, 50},
+        counts{12000, 900, 85, 6, 1};
+    log.bar(x, counts);
+    log.set_yscale(Scale::Log);
+    log.set_title("Numbers as positions, log scale");
+    log.set_xlabel("Size (µm)");
+    log.set_ylabel("Count");
+    return fig;
+}
+
+/// Two histograms filled and as outlines, unequal bins, whole numbers.
+Figure histograms(const Theme& theme) {
+    std::mt19937 random(5);
+    auto normal = [&random](double mean, double sigma, int n) {
+        std::vector<double> v;
+        for (int i = 0; i < n; ++i) {
+            const double a =
+                (static_cast<double>(random()) + 1.0) / 4294967297.0;
+            const double b = static_cast<double>(random()) / 4294967296.0;
+            v.push_back(mean + sigma * std::sqrt(-2.0 * std::log(a)) *
+                                   std::cos(6.283185307179586 * b));
+        }
+        return v;
+    };
+    const std::vector<double> one = normal(10.0, 1.0, 1500),
+                              two = normal(12.0, 1.6, 900);
+    Figure fig({.width_mm = 200, .height_mm = 150, .theme = theme});
+    for (int i = 0; i < 2; ++i) {
+        Axes& ax = fig.subplot(2, 2, i);
+        const HistStyle style = i == 0 ? HistStyle::Filled : HistStyle::Step;
+        ax.hist(one, {.label = "Before", .style = style});
+        ax.hist(two, {.label = "After", .style = style});
+        ax.set_title(i == 0 ? "Filled, common bins" : "Outlines");
+        ax.set_xlabel("Focal length (mm)");
+        ax.set_ylabel("Parts");
+        ax.legend();
+    }
+    Axes& density = fig.subplot(2, 2, 2);
+    density.hist(one, {.bins = {.edges = {7, 8.5, 9.5, 10, 10.5, 11.5, 13}},
+                       .density = true});
+    std::vector<double> x, y;
+    for (int i = 0; i <= 120; ++i) {
+        x.push_back(7.0 + 0.05 * i);
+        y.push_back(std::exp(-0.5 * (x.back() - 10) * (x.back() - 10)) /
+                    std::sqrt(6.283185307179586));
+    }
+    density.plot(x, y, {.label = "Expected"});
+    density.set_title("Density, unequal bins");
+    density.legend();
+    Axes& dice = fig.subplot(2, 2, 3);
+    std::vector<double> sums;
+    for (int i = 0; i < 1000; ++i) {
+        sums.push_back(static_cast<double>(random() % 6 + random() % 6 + 2));
+    }
+    dice.hist(sums);
+    dice.axvline(7, {.dash = Dash::dashed(), .text = "Mean"});
+    dice.axhline(150, {.text = "Limit"});
+    dice.set_title("Whole numbers: two dice");
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -448,9 +545,16 @@ int main(int argc, char** argv) {
             const auto a = images(theme).save(out / ("images" + end + ending));
             const auto b =
                 colorbars(theme).save(out / ("colorbars" + end + ending));
-            if (a && b) continue;
+            const auto c =
+                bar_kinds(theme).save(out / ("bar_kinds" + end + ending));
+            const auto d =
+                histograms(theme).save(out / ("histograms" + end + ending));
+            if (a && b && c && d) continue;
             std::fprintf(stderr, "%s\n",
-                         (!a ? a.error() : b.error()).message.c_str());
+                         (!a   ? a.error()
+                          : !b ? b.error()
+                          : !c ? c.error()
+                               : d.error()).message.c_str());
             return 1;
         }
     }

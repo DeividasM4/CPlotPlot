@@ -132,6 +132,44 @@ Figure spots(const Theme& theme) {
     return fig;
 }
 
+/// Grouped bars and a histogram. The histogram's data follow the same
+/// distribution as those of make_reference.py, with other random numbers.
+Figure bars(const Theme& theme) {
+    const std::vector<std::string> names{"SPH", "COMA", "AST", "FCUR",
+                                         "DIST"};
+    const std::vector<double> first{0.8, -0.5, 0.35, 0.6, -0.2};
+    const std::vector<double> second{-0.65, 0.42, -0.2, -0.15, 0.3};
+    std::mt19937 random(2);
+    std::vector<double> errors;
+    for (int i = 0; i < 2000; ++i) {
+        double sum = 0.0;  // gamma distribution of shape 9
+        for (int k = 0; k < 9; ++k) {
+            sum -= std::log((static_cast<double>(random()) + 1.0) /
+                            4294967297.0);
+        }
+        errors.push_back(0.011 * sum);
+    }
+    std::vector<double> sorted = errors;
+    std::sort(sorted.begin(), sorted.end());
+    const double most = sorted[sorted.size() * 9 / 10];
+
+    Figure fig({.width_mm = 165, .height_mm = 72, .theme = theme});
+    Axes& a = fig.subplot(1, 2, 0);
+    a.bar(names, first, {.label = "Surface 1"});
+    a.bar(names, second, {.label = "Surface 2"});
+    a.set_ylabel("Coefficient (waves)");
+    a.set_title("Bars");
+    a.legend();
+    Axes& b = fig.subplot(1, 2, 1);
+    b.hist(errors, {.bins = {.count = 28}});
+    b.axvline(most, {.color = theme.cycle[1], .dash = Dash::dashed(),
+                     .text = "90 %"});
+    b.set_xlabel("RMS wavefront error (waves)");
+    b.set_ylabel("Trials");
+    b.set_title("Histogram");
+    return fig;
+}
+
 /// Bessel function J0 as the mean of cos(x sin t) over half a turn.
 double bessel_j0(double x) {
     constexpr int kSteps = 128;
@@ -217,6 +255,7 @@ int main(int argc, char** argv) {
         const std::pair<const char*, Figure> figures[]{
             {"lines", lines(theme)},
             {"spots", spots(theme)},
+            {"bars", bars(theme)},
             {"beam_profile_turbo", beam_profile(theme, Colormap::Turbo, 0.6)},
             {"beam_profile_viridis",
              beam_profile(theme, Colormap::Viridis, 0.5)}};

@@ -5,6 +5,7 @@
 #include <cplotplot/colormap.hpp>
 #include <cplotplot/error.hpp>
 #include <cplotplot/figure.hpp>
+#include <cplotplot/histogram.hpp>
 #include <cplotplot/image.hpp>
 #include <cplotplot/pdf.hpp>
 #include <cplotplot/style.hpp>

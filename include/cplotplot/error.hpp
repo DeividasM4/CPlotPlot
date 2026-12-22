@@ -43,6 +43,9 @@ inline constexpr const char* kIoFailed = "io.failed";
 /// A colour scale that cannot be used: limits not finite or not in order,
 /// a log scale with a limit at or below zero, or gamma not > 0.
 inline constexpr const char* kScaleInvalid = "scale.invalid";
+/// Bins of a histogram that cannot be used: edges not finite or not in
+/// ascending order, a range without length, or too many bins.
+inline constexpr const char* kBinsInvalid = "bins.invalid";
 
 }  // namespace code
 

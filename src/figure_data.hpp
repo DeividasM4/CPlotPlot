@@ -4,6 +4,8 @@
 
 #include <cplotplot/figure.hpp>
 
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -11,7 +13,15 @@
 
 namespace cplotplot {
 
-/// One call of plot() or scatter().
+/// What a series is.
+enum class SeriesKind : std::uint8_t {
+    Curve,      ///< plot() or scatter().
+    Bars,       ///< bar() or barh().
+    Histogram,  ///< hist(); y holds the values.
+    Rule,       ///< axvline(): x holds its place; axhline(): y does.
+};
+
+/// One call of plot(), scatter(), bar(), hist() or the like.
 struct Series {
     std::vector<double> x, y;
     std::string label;
@@ -21,7 +31,17 @@ struct Series {
     Marker marker{Marker::None};
     std::optional<double> marker_size_pt;
     double opacity{1.0};
+    bool own_opacity{true};  ///< False: depends on the number of histograms.
     bool line{true};
+    SeriesKind kind{SeriesKind::Curve};
+    bool horizontal{false};          ///< Bars or a rule from left to right.
+    std::vector<std::string> names;  ///< Of bars, in place of x.
+    double width{0.8};               ///< Of bars.
+    bool stacked{false};             ///< Bars on the series before.
+    Bins bins;                       ///< Of a histogram.
+    bool density{false};
+    bool outline{false};
+    std::string text;  ///< Beside a rule.
 };
 
 /// One call of imshow().

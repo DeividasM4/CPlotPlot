@@ -16,6 +16,7 @@
 
 #include <cplotplot/colormap.hpp>
 #include <cplotplot/expected.hpp>
+#include <cplotplot/histogram.hpp>
 #include <cplotplot/image.hpp>
 #include <cplotplot/pdf.hpp>
 #include <cplotplot/sheet.hpp>
@@ -29,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cplotplot {
@@ -91,6 +93,50 @@ struct ColorbarOptions {
     std::vector<std::string> tick_labels{};
 };
 
+/// Options of Axes::bar() and barh().
+struct BarOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the next of the theme.
+    /// Share of the space from one position to the next that the bars there
+    /// fill together, above 0 up to 1. With several series the largest
+    /// counts.
+    double width{0.8};
+    /// Put the bars on those of the series before instead of beside them;
+    /// negative values go below zero, on the negative ones.
+    bool stacked{false};
+    double opacity{1.0};  ///< 0 to 1.
+};
+
+/// How a histogram is drawn.
+enum class HistStyle : std::uint8_t {
+    Filled,  ///< Bars that touch but for a thin gap.
+    Step,    ///< Only the outline, for several on top of each other.
+};
+
+/// Options of Axes::hist().
+struct HistOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the next of the theme.
+    /// The bins. Histograms of a panel without a range or edges of their
+    /// own share the range of all their values, and the automatic number.
+    Bins bins{};
+    /// Scale the bars so that their area is 1; else they show counts.
+    bool density{false};
+    HistStyle style{HistStyle::Filled};  ///< Bars or outline.
+    /// 0 to 1. Default: 1, or 0.6 with several filled ones in the panel.
+    std::optional<double> opacity{};
+};
+
+/// Options of Axes::axvline() and axhline().
+struct LineOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the theme's muted colour.
+    std::optional<double> line_width_pt{};  ///< Default: the theme's.
+    Dash dash{};                            ///< Solid by default.
+    double opacity{1.0};                    ///< 0 to 1.
+    std::string text{};  ///< Written beside the line, inside the axes.
+};
+
 /// One line of a legend written by hand.
 struct LegendEntry {
     std::string label{};           ///< The text.
@@ -100,6 +146,7 @@ struct LegendEntry {
     Marker marker{Marker::None};             ///< Drawn in the middle.
     std::optional<double> marker_size_pt{};  ///< Default: the theme's.
     bool line{true};                         ///< False: only the marker.
+    bool patch{false};  ///< A filled rectangle instead of line and marker.
 };
 
 /// Where a legend goes inside the axes.
@@ -108,12 +155,15 @@ enum class Loc : std::uint8_t {
     UpperRight, UpperLeft, LowerLeft, LowerRight, CenterRight, CenterLeft,
     UpperCenter, LowerCenter, Center,
     OutsideRight,  ///< Beside the axes, which get narrower for it.
+    OutsideBelow,  ///< Below the axes, which get lower for it.
 };
 
 /// Options of Axes::legend().
 struct LegendOptions {
     Loc loc{Loc::Best};  ///< Place inside the axes.
-    int columns{1};      ///< Number of columns, filled top to bottom.
+    /// Number of columns, filled top to bottom. 0: one, or below the axes
+    /// as many as fit.
+    int columns{0};
     double marker_scale{1.0};  ///< Marker size relative to the plot.
     /// Entries written by hand; empty: every series with a label.
     std::vector<LegendEntry> entries{};
@@ -177,6 +227,52 @@ public:
     /// Add a colour bar at the right of the panel, for its last image.
     /// @param options Label and ticks.
     void colorbar(const ColorbarOptions& options = {});
+
+    /// Draw upright bars from zero, one for each name. Bars of further
+    /// calls stand beside the first ones, or on them with `stacked`; they
+    /// need the same names. Bars lie below lines and points. The limits
+    /// end at zero when no value lies on its other side. A value that is
+    /// not finite has no bar.
+    /// @param names   Texts below the bars; the first is at x = 0, the next
+    ///                at 1, and so on.
+    /// @param values  Where the bars end, as many as @p names.
+    /// @param options Look and label.
+    void bar(const std::vector<std::string>& names,
+             std::span<const double> values, const BarOptions& options = {});
+    /// Draw upright bars at numbers on the x axis.
+    /// @param x       Middle of the bars at each position; the same for
+    ///                all calls in a panel.
+    /// @param values  Where the bars end, as many as @p x.
+    /// @param options Look and label.
+    void bar(std::span<const double> x, std::span<const double> values,
+             const BarOptions& options = {});
+    /// Draw bars from left to right, the first name at the top; see bar().
+    /// @param names   Texts beside the bars; the first is at y = 0.
+    /// @param values  Where the bars end, as many as @p names.
+    /// @param options Look and label.
+    void barh(const std::vector<std::string>& names,
+              std::span<const double> values, const BarOptions& options = {});
+    /// Draw bars from left to right at numbers on the y axis, which runs up
+    /// as usual.
+    /// @param y       Middle of the bars at each position.
+    /// @param values  Where the bars end, as many as @p y.
+    /// @param options Look and label.
+    void barh(std::span<const double> y, std::span<const double> values,
+              const BarOptions& options = {});
+    /// Count values in bins and draw the counts; see histogram(), which
+    /// returns the numbers.
+    /// @param values  The values; those that are not finite are left out.
+    /// @param options Bins, look and label.
+    void hist(std::span<const double> values,
+              const HistOptions& options = {});
+    /// Draw a line from the bottom to the top of the panel.
+    /// @param x       Its place, finite. The limits include it.
+    /// @param options Look, label and text.
+    void axvline(double x, const LineOptions& options = {});
+    /// Draw a line from the left to the right of the panel.
+    /// @param y       Its place, finite. The limits include it.
+    /// @param options Look, label and text.
+    void axhline(double y, const LineOptions& options = {});
 
     /// Set the limits of the x axis; first > last turns it round.
     /// @param first Value at the left edge.

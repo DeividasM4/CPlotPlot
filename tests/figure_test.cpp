@@ -5,6 +5,7 @@
 #include <cplotplot/cplotplot.hpp>
 
 #include "curve.hpp"
+#include "sheet_tools.hpp"
 
 #include <doctest/doctest.h>
 
@@ -22,109 +23,7 @@
 namespace {
 
 using namespace cplotplot;
-
-constexpr double kPt = 25.4 / 72.0;
-using Values = std::vector<double>;
-
-Sheet sheet(const Figure& f) {
-    auto r = f.to_sheet();
-    if (!r) FAIL(r.error().message);
-    return *r;
-}
-
-std::vector<PathItem> paths(const Sheet& s, const std::string& tag) {
-    std::vector<PathItem> out;
-    for (const Item& i : s.items) {
-        const auto* p = std::get_if<PathItem>(&i);
-        if (p && p->tag == tag) out.push_back(*p);
-    }
-    return out;
-}
-
-std::vector<TextItem> texts(const Sheet& s, const std::string& tag = "") {
-    std::vector<TextItem> out;
-    for (const Item& i : s.items) {
-        const auto* t = std::get_if<TextItem>(&i);
-        if (t && (tag.empty() || t->tag == tag)) out.push_back(*t);
-    }
-    return out;
-}
-
-std::vector<ImageItem> images(const Sheet& s, const std::string& tag) {
-    std::vector<ImageItem> out;
-    for (const Item& i : s.items) {
-        const auto* m = std::get_if<ImageItem>(&i);
-        if (m && m->tag == tag) out.push_back(*m);
-    }
-    return out;
-}
-
-std::vector<MarkerItem> markers(const Sheet& s, const std::string& tag) {
-    std::vector<MarkerItem> out;
-    for (const Item& i : s.items) {
-        const auto* m = std::get_if<MarkerItem>(&i);
-        if (m && m->tag == tag) out.push_back(*m);
-    }
-    return out;
-}
-
-/// The frame of a panel as a rectangle.
-Rect frame(const Sheet& s, std::size_t panel = 0) {
-    const auto f = paths(s, "frame");
-    REQUIRE(f.size() > panel);
-    const Point a = f[panel].start, b = f[panel].segments.at(1).to;
-    return {a.x, a.y, b.x - a.x, b.y - a.y};
-}
-
-/// Box around a text: advance width, capital height and 0.236 em below.
-Rect bounds(const TextItem& t) {
-    const double w = *text_width_mm(t.text, t.size_mm, t.weight);
-    const double cap = t.size_mm * 1493.0 / 2048.0;
-    double x = 0.0, y = 0.0;
-    if (t.h_align == HAlign::Center) x = -0.5 * w;
-    if (t.h_align == HAlign::Right) x = -w;
-    if (t.v_align == VAlign::Middle) y = -0.5 * cap;
-    if (t.v_align == VAlign::Top) y = -cap;
-    const double d = 0.236 * t.size_mm;
-    if (t.angle_deg == 90.0) {
-        return {t.at.x - y - cap, t.at.y + x, cap + d, w};
-    }
-    return {t.at.x + x, t.at.y + y - d, w, cap + d};
-}
-
-bool overlap(const Rect& a, const Rect& b) {
-    const double e = 1e-6;
-    return a.x + e < b.x + b.width && b.x + e < a.x + a.width &&
-           a.y + e < b.y + b.height && b.y + e < a.y + a.height;
-}
-
-/// No text leaves the page, touches another text or enters a frame.
-void check_tidy(const Sheet& s) {
-    const auto all = texts(s);
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        const Rect r = bounds(all[i]);
-        INFO(all[i].tag, " '", all[i].text, "'");
-        CHECK(r.x >= 0.0);
-        CHECK(r.y >= 0.0);
-        CHECK(r.x + r.width <= s.width_mm);
-        CHECK(r.y + r.height <= s.height_mm);
-        for (std::size_t k = 0; k < i; ++k) {
-            INFO("and ", all[k].tag, " '", all[k].text, "'");
-            CHECK_FALSE(overlap(r, bounds(all[k])));
-        }
-        if (all[i].tag == "legend-label") continue;
-        for (std::size_t k = 0; k < paths(s, "frame").size(); ++k) {
-            CHECK_FALSE(overlap(r, frame(s, k)));
-        }
-    }
-}
-
-std::string problem(const Figure& f) {
-    const auto r = f.to_sheet();
-    REQUIRE_FALSE(r.has_value());
-    CHECK(r.error().code == code::kFigureInvalid);
-    return r.error().message;
-}
+using namespace sheet_tools;
 
 /// A new empty folder, so that two test runs at once do not meet.
 std::filesystem::path scratch_folder() {
@@ -134,8 +33,6 @@ std::filesystem::path scratch_folder() {
     std::filesystem::create_directories(dir);
     return dir;
 }
-
-const double kNan = std::numeric_limits<double>::quiet_NaN();
 
 }  // namespace
 

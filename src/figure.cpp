@@ -20,6 +20,37 @@ std::vector<double> copy(std::span<const double> v) {
     return {v.begin(), v.end()};
 }
 
+Series bars(std::span<const double> at, const std::vector<std::string>& names,
+            std::span<const double> values, const BarOptions& o,
+            bool horizontal) {
+    Series s;
+    s.kind = SeriesKind::Bars;
+    s.x = copy(at);
+    s.names = names;
+    s.y = copy(values);
+    s.label = o.label;
+    s.color = o.color;
+    s.width = o.width;
+    s.stacked = o.stacked;
+    s.opacity = o.opacity;
+    s.horizontal = horizontal;
+    return s;
+}
+
+Series rule(double at, const LineOptions& o, bool horizontal) {
+    Series s;
+    s.kind = SeriesKind::Rule;
+    (horizontal ? s.y : s.x).push_back(at);
+    s.label = o.label;
+    s.color = o.color;
+    s.line_width_pt = o.line_width_pt;
+    s.dash = o.dash;
+    s.opacity = o.opacity;
+    s.text = o.text;
+    s.horizontal = horizontal;
+    return s;
+}
+
 /// The path as UTF-8 for a message.
 std::string name(const std::filesystem::path& p) {
     const std::u8string s = p.u8string();
@@ -52,15 +83,69 @@ Axes::~Axes() = default;
 
 void Axes::plot(std::span<const double> x, std::span<const double> y,
                 const PlotOptions& o) {
-    data_->series.push_back({copy(x), copy(y), o.label, o.color,
-                             o.line_width_pt, o.dash, o.marker,
-                             o.marker_size_pt, o.opacity, true});
+    Series s;
+    s.x = copy(x);
+    s.y = copy(y);
+    s.label = o.label;
+    s.color = o.color;
+    s.line_width_pt = o.line_width_pt;
+    s.dash = o.dash;
+    s.marker = o.marker;
+    s.marker_size_pt = o.marker_size_pt;
+    s.opacity = o.opacity;
+    data_->series.push_back(std::move(s));
 }
 
 void Axes::scatter(std::span<const double> x, std::span<const double> y,
                    const ScatterOptions& o) {
-    data_->series.push_back({copy(x), copy(y), o.label, o.color, {}, {},
-                             o.marker, o.marker_size_pt, o.opacity, false});
+    Series s;
+    s.x = copy(x);
+    s.y = copy(y);
+    s.label = o.label;
+    s.color = o.color;
+    s.marker = o.marker;
+    s.marker_size_pt = o.marker_size_pt;
+    s.opacity = o.opacity;
+    s.line = false;
+    data_->series.push_back(std::move(s));
+}
+
+void Axes::bar(const std::vector<std::string>& names,
+               std::span<const double> values, const BarOptions& o) {
+    data_->series.push_back(bars({}, names, values, o, false));
+}
+void Axes::bar(std::span<const double> x, std::span<const double> values,
+               const BarOptions& o) {
+    data_->series.push_back(bars(x, {}, values, o, false));
+}
+void Axes::barh(const std::vector<std::string>& names,
+                std::span<const double> values, const BarOptions& o) {
+    data_->series.push_back(bars({}, names, values, o, true));
+}
+void Axes::barh(std::span<const double> y, std::span<const double> values,
+                const BarOptions& o) {
+    data_->series.push_back(bars(y, {}, values, o, true));
+}
+
+void Axes::hist(std::span<const double> values, const HistOptions& o) {
+    Series s;
+    s.kind = SeriesKind::Histogram;
+    s.y = copy(values);
+    s.label = o.label;
+    s.color = o.color;
+    s.bins = o.bins;
+    s.density = o.density;
+    s.outline = o.style == HistStyle::Step;
+    s.opacity = o.opacity.value_or(1.0);
+    s.own_opacity = o.opacity.has_value();
+    data_->series.push_back(std::move(s));
+}
+
+void Axes::axvline(double x, const LineOptions& o) {
+    data_->series.push_back(rule(x, o, false));
+}
+void Axes::axhline(double y, const LineOptions& o) {
+    data_->series.push_back(rule(y, o, true));
 }
 
 void Axes::imshow(std::span<const double> values, int rows, int columns,

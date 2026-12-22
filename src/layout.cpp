@@ -3,8 +3,10 @@
 #include <cplotplot/error.hpp>
 #include <cplotplot/font.hpp>
 
+#include "bars.hpp"
 #include "color_mapper.hpp"
 #include "curve.hpp"
+#include "drawing.hpp"
 #include "figure_data.hpp"
 #include "ticks.hpp"
 
@@ -22,9 +24,8 @@ namespace cplotplot {
 
 namespace {
 
-constexpr double kMmPerPt = 25.4 / 72.0;
-/// Depth of letters below the baseline, as a fraction of the font size.
-constexpr double kDescent = 0.236;
+using namespace detail;
+
 /// Largest shift of a line by leaving out points [mm].
 constexpr double kTolerance = 0.01;
 /// Most intervals between ticks on an axis.
@@ -36,17 +37,6 @@ Unexpected<Error> invalid(std::string message) {
     return unexpected(Error{code::kFigureInvalid, std::move(message)});
 }
 
-double capital(double size_mm) {
-    const FontMetrics& f = dejavu_sans();
-    return size_mm * f.cap_height() / f.units_per_em();
-}
-
-/// Width of a text that has been checked.
-double width(const std::string& text, double size_mm,
-             FontWeight weight = FontWeight::Regular) {
-    return text_width_mm(text, size_mm, weight).value_or(0.0);
-}
-
 /// An axis with everything resolved.
 struct Axis {
     double first{0.0}, last{1.0};
@@ -54,6 +44,9 @@ struct Axis {
     detail::Ticks ticks;
     bool numbers{true};  ///< Tick numbers are drawn (not a shared axis).
     bool whole{false};   ///< Counts pixels: ticks at whole numbers only.
+    /// Names of bars, at 0, 1, 2 and so on; null: numbers.
+    const std::vector<std::string>* names{nullptr};
+    int angle{0};  ///< Of names below the panel: 0, 45 or 90 degrees.
 
     [[nodiscard]] double place(double v) const {
         if (scale == Scale::Log) {
@@ -71,35 +64,6 @@ struct Axis {
     }
 };
 
-/// Room a panel needs outside its frame [mm].
-struct Margins {
-    double left{0.0}, right{0.0}, top{0.0}, bottom{0.0};
-};
-
-/// One legend entry with everything resolved.
-struct Entry {
-    std::string label;
-    Color color;
-    double line_width_pt{1.5};
-    Dash dash;
-    Marker marker{Marker::None};
-    double marker_size_pt{4.5};
-    bool line{true};
-
-    friend bool operator==(const Entry&, const Entry&) = default;
-};
-
-/// Column layout of a legend, in mm from its top-left corner.
-struct LegendBox {
-    std::vector<Entry> entries;
-    std::vector<double> column_x;
-    std::size_t rows{0};
-    std::string title;
-    double title_drop{0.0};  ///< Height of the title's line.
-    double em{0.0};
-    double width{0.0}, height{0.0};
-};
-
 /// The colour bar of a panel.
 struct Bar {
     detail::ColorMapper mapper;
@@ -110,205 +74,20 @@ struct Bar {
 struct Panel {
     std::vector<detail::ColorMapper> mappers;  ///< One per image.
     std::optional<Bar> bar;
-    std::vector<Color> colors;  ///< One per series.
+    std::vector<Color> colors;  ///< One per series, with its opacity.
+    detail::BarPlan bars;
+    std::vector<Rect> notes;  ///< Texts beside reference lines.
     Axis x, y;
     Margins margins;
-    double legend_gap{0.0};   ///< Frame to a legend beside the panel [mm].
+    double legend_gap{0.0};   ///< Frame to a legend outside of it [mm].
     double x_note_drop{0.0};  ///< Extra distance of the x label [mm].
     Rect box;                 ///< The plotting area.
 };
 
-Color with_opacity(Color c, double opacity) {
-    c.a = static_cast<std::uint8_t>(std::floor(c.a * opacity + 0.5));
-    return c;
-}
-
-PathItem rectangle(const Rect& r) {
-    return polyline(std::vector<Point>{{r.x, r.y},
-                                       {r.x + r.width, r.y},
-                                       {r.x + r.width, r.y + r.height},
-                                       {r.x, r.y + r.height}},
-                    true, {}, "");
-}
-
-PathItem filled(PathItem p, Color c, std::string tag) {
-    p.stroke.reset();
-    p.fill = c;
-    p.tag = std::move(tag);
-    return p;
-}
-
-/// The shape of a marker of a given width.
-PathItem marker_shape(Marker marker, double size, Color color,
-                      double line_width) {
-    const double r = 0.5 * size;
-    auto closed = [&](std::vector<Point> p) {
-        return filled(polyline(p, true, {}, ""), color, "");
-    };
-    // Two strokes as one outline: a plus of the line width.
-    auto plus = [&](double c, double s) {
-        const double w = 0.5 * line_width;
-        std::vector<Point> p{{r, -w}, {r, w},   {w, w},   {w, r},
-                             {-w, r}, {-w, w},  {-r, w},  {-r, -w},
-                             {-w, -w}, {-w, -r}, {w, -r}, {w, -w}};
-        for (Point& q : p) q = {c * q.x - s * q.y, s * q.x + c * q.y};
-        return closed(p);
-    };
-    switch (marker) {
-    case Marker::Square: return closed({{-r, -r}, {r, -r}, {r, r}, {-r, r}});
-    case Marker::Triangle: return closed({{-r, -r}, {r, -r}, {0.0, r}});
-    case Marker::Diamond: {
-        const double d = 1.25 * r;
-        return closed({{0.0, -d}, {d, 0.0}, {0.0, d}, {-d, 0.0}});
-    }
-    case Marker::Plus: return plus(1.0, 0.0);
-    case Marker::Cross: return plus(std::sqrt(0.5), std::sqrt(0.5));
-    case Marker::Circle:
-    case Marker::None: break;
-    }
-    return circle({0.0, 0.0}, r, std::nullopt, color, "");
-}
-
-Stroke line_stroke(double width_pt, Color color, const Dash& dash) {
-    Stroke s{.width_mm = width_pt * kMmPerPt, .color = color};
-    for (const double d : dash.pattern) s.dash_mm.push_back(d * s.width_mm);
-    if (dash.pattern.empty()) s.cap = LineCap::Round;
-    return s;
-}
-
 /// Does the work of FigureLayout::run(); holds what the steps share.
-class Layout {
+class Layout : public detail::Drawing {
 public:
-
-    explicit Layout(const FigureOptions& options)
-        : options_(options), theme_(options.theme) {}
-
-    const FigureOptions& options_;
-    const Theme& theme_;
-    Sheet sheet_;
-
-    void text(Point at, double size_pt, std::string s, Color color,
-              HAlign h, VAlign v, std::string tag,
-              FontWeight weight = FontWeight::Regular, double angle = 0.0) {
-        if (s.empty()) return;
-        TextItem t;
-        t.at = at;
-        t.size_mm = size_pt * kMmPerPt;
-        t.text = std::move(s);
-        t.h_align = h;
-        t.v_align = v;
-        t.angle_deg = angle;
-        t.weight = weight;
-        t.color = color;
-        t.tag = std::move(tag);
-        sheet_.items.emplace_back(std::move(t));
-    }
-
-    void ruler(Point a, Point b, double width_pt, Color color,
-               std::string tag) {
-        PathItem p = polyline(std::vector<Point>{a, b}, false,
-                              Stroke{.width_mm = width_pt * kMmPerPt,
-                                     .color = color},
-                              std::move(tag));
-        p.snap = true;
-        sheet_.items.emplace_back(std::move(p));
-    }
-
-    // ---- Legends ---------------------------------------------------------
-
-    /// Sizes of a legend. All distances are multiples of the font size.
-    LegendBox legend_box(std::vector<Entry> entries, int columns,
-                         const std::string& title) const {
-        LegendBox b;
-        b.em = theme_.legend_size_pt * kMmPerPt;
-        b.entries = std::move(entries);
-        const std::size_t n = b.entries.size();
-        const std::size_t cols = std::clamp<std::size_t>(
-            static_cast<std::size_t>(std::max(columns, 1)), 1,
-            std::max<std::size_t>(n, 1));
-        b.rows = (n + cols - 1) / cols;
-        double x = 0.5 * b.em;
-        for (std::size_t i = 0; i < n; i += b.rows) {
-            double w = 0.0;
-            for (std::size_t k = i; k < std::min(i + b.rows, n); ++k) {
-                w = std::max(w, ::cplotplot::width(b.entries[k].label, b.em));
-            }
-            b.column_x.push_back(x);
-            x += 2.8 * b.em + w + 2.0 * b.em;
-        }
-        b.width = x - 1.5 * b.em;
-        b.height = (1.5 * static_cast<double>(b.rows) + 0.5) * b.em;
-        if (!title.empty()) {
-            b.title = title;
-            b.title_drop = 1.6 * b.em;
-            b.width = std::max(b.width,
-                               ::cplotplot::width(title, b.em,
-                                                  FontWeight::Bold) + b.em);
-            b.height += b.title_drop;
-        }
-        return b;
-    }
-
-    /// Draw a legend with its top-left corner at @p at.
-    void draw_legend(const LegendBox& b, Point at) {
-        text({at.x + 0.5 * b.em, at.y - b.em}, theme_.legend_size_pt,
-             b.title, theme_.text, HAlign::Left, VAlign::Middle,
-             "legend-title", FontWeight::Bold);
-        at.y -= b.title_drop;
-        for (std::size_t i = 0; i < b.entries.size(); ++i) {
-            const Entry& e = b.entries[i];
-            const double x = at.x + b.column_x[i / b.rows];
-            const double y =
-                at.y - (1.0 + 1.5 * static_cast<double>(i % b.rows)) * b.em;
-            if (e.line) {
-                sheet_.items.emplace_back(polyline(
-                    std::vector<Point>{{x, y}, {x + 2.0 * b.em, y}}, false,
-                    line_stroke(e.line_width_pt, e.color, e.dash),
-                    "legend-line"));
-            }
-            if (e.marker != Marker::None) {
-                sheet_.items.emplace_back(MarkerItem{
-                    marker_shape(e.marker, e.marker_size_pt * kMmPerPt,
-                                 e.color, e.line_width_pt * kMmPerPt),
-                    {{x + b.em, y}}, {}, "legend-marker"});
-            }
-            text({x + 2.8 * b.em, y}, theme_.legend_size_pt, e.label,
-                 theme_.text, HAlign::Left, VAlign::Middle, "legend-label");
-        }
-    }
-
-    std::vector<Entry> by_hand(const std::vector<LegendEntry>& list,
-                               double marker_scale) const {
-        std::vector<Entry> out;
-        for (const LegendEntry& e : list) {
-            out.push_back({e.label, e.color.value_or(theme_.muted),
-                           e.line_width_pt.value_or(theme_.line_width_pt),
-                           e.dash, e.marker,
-                           marker_scale *
-                               e.marker_size_pt.value_or(
-                                   theme_.marker_size_pt),
-                           e.line});
-        }
-        return out;
-    }
-
-    void from_series(const std::vector<Series>& series,
-                     const std::vector<Color>& colors, double marker_scale,
-                     std::vector<Entry>& out) const {
-        for (std::size_t i = 0; i < series.size(); ++i) {
-            const Series& s = series[i];
-            if (s.label.empty()) continue;
-            Entry e{s.label, with_opacity(colors[i], s.opacity),
-                    s.line_width_pt.value_or(theme_.line_width_pt), s.dash,
-                    s.marker,
-                    marker_scale *
-                        s.marker_size_pt.value_or(theme_.marker_size_pt),
-                    s.line};
-            if (std::find(out.begin(), out.end(), e) == out.end()) {
-                out.push_back(std::move(e));
-            }
-        }
-    }
+    using Drawing::Drawing;
 
     // ---- Axes ------------------------------------------------------------
 
@@ -336,6 +115,10 @@ public:
             return;
         }
         const double em = theme_.tick_size_pt * kMmPerPt;
+        if (a.names != nullptr) {
+            name_ticks(a, length, em, horizontal);
+            return;
+        }
         // Numbers above each other need two line heights; beside each other
         // their own width and a gap, checked below.
         const int fit = static_cast<int>(length / (2.0 * em));
@@ -354,6 +137,57 @@ public:
         if (a.whole && a.ticks.at.size() == 1) {
             a.ticks = detail::ticks_at(std::vector<double>(a.ticks.at));
         }
+    }
+
+    /// A tick for every name of a bar. Names that do not fit beside each
+    /// other are turned; when even that is too tight, some are left out.
+    static void name_ticks(Axis& a, double length, double em,
+                           bool horizontal) {
+        const double low = std::min(a.first, a.last);
+        const double high = std::max(a.first, a.last);
+        a.ticks = {};
+        a.angle = 0;
+        for (std::size_t i = 0; i < a.names->size(); ++i) {
+            const auto v = static_cast<double>(i);
+            if (v < low || v > high) continue;
+            a.ticks.at.push_back(v);
+            a.ticks.labels.push_back((*a.names)[i]);
+        }
+        if (horizontal && !crowded(a, length, em)) return;
+        const double line = 1.15 * em;  // from one line of text to the next
+        const double step = length / (high - low);
+        if (horizontal) a.angle = step * std::sqrt(0.5) >= line ? 45 : 90;
+        const auto every = static_cast<std::size_t>(
+            std::max(std::ceil(a.angle == 45 ? 1.0 : line / step), 1.0));
+        for (std::size_t i = 0; i < a.ticks.at.size(); ++i) {
+            if (i % every != 0) a.ticks.labels[i].clear();
+        }
+    }
+
+    /// Room that a number or name below the panel takes: down from its
+    /// tick, and to the left and right of it.
+    struct Hang {
+        double down{0.0}, left{0.0}, right{0.0};
+    };
+    static Hang hang(const Axis& a, const std::string& t, double em) {
+        const double w = width(t, em), cap = capital(em), low = kDescent * em;
+        if (a.angle == 90) return {w, 0.5 * cap, 0.5 * cap + low};
+        if (a.angle == 45) {
+            const double c = std::sqrt(0.5);
+            return {c * (w + cap + low), c * (w + 0.5 * cap),
+                    c * (0.5 * cap + low)};
+        }
+        return {cap + low, 0.5 * w, 0.5 * w};
+    }
+
+    /// Height of the row of numbers or names below the panel.
+    [[nodiscard]] double x_row(const Axis& a) const {
+        double down = 0.0;
+        for (const std::string& t : a.ticks.labels) {
+            down = std::max(down,
+                            hang(a, t, theme_.tick_size_pt * kMmPerPt).down);
+        }
+        return down;
     }
 
     /// Ticks of a colour bar that is @p length mm long.
@@ -471,12 +305,12 @@ public:
         if (!p.x.ticks.at.empty()) m.bottom = tick;
         if (!p.y.ticks.at.empty()) m.left = tick;
         if (p.x.numbers && !p.x.ticks.at.empty()) {
-            m.bottom = tick + pad + capital(em) + kDescent * em;
+            m.bottom = tick + pad + x_row(p.x);
             for (std::size_t i = 0; i < p.x.ticks.at.size(); ++i) {
                 const double t = p.x.place(p.x.ticks.at[i]);
-                const double w = 0.5 * width(p.x.ticks.labels[i], em);
-                m.right = std::max(m.right, w - (1.0 - t) * p.box.width);
-                m.left = std::max(m.left, w - t * p.box.width);
+                const Hang h = hang(p.x, p.x.ticks.labels[i], em);
+                m.right = std::max(m.right, h.right - (1.0 - t) * p.box.width);
+                m.left = std::max(m.left, h.left - t * p.box.width);
             }
         }
         p.x_note_drop = 0.0;
@@ -701,29 +535,22 @@ public:
         }
     }
 
-    void frame_around(const Rect& b, std::string tag) {
-        PathItem frame = rectangle(b);
-        frame.stroke = Stroke{.width_mm = theme_.frame_width_pt * kMmPerPt,
-                              .color = theme_.frame,
-                              .join = LineJoin::Miter};
-        frame.snap = true;
-        frame.tag = std::move(tag);
-        sheet_.items.emplace_back(std::move(frame));
-    }
-
     void draw_background(const Panel& p) {
         sheet_.items.emplace_back(
             filled(rectangle(p.box), theme_.panel, "panel"));
     }
 
-    void draw_grid(const Panel& p) {
+    /// @param names Also at the names of bars.
+    void draw_grid(const Panel& p, bool names) {
         const Rect& b = p.box;
         for (const double v : p.x.ticks.at) {
+            if (p.x.names != nullptr && !names) break;
             const double x = b.x + p.x.place(v) * b.width;
             ruler({x, b.y}, {x, b.y + b.height}, theme_.grid_width_pt,
                   theme_.grid, "grid-x");
         }
         for (const double v : p.y.ticks.at) {
+            if (p.y.names != nullptr && !names) break;
             const double y = b.y + p.y.place(v) * b.height;
             ruler({b.x, y}, {b.x + b.width, y}, theme_.grid_width_pt,
                   theme_.grid, "grid-y");
@@ -740,35 +567,14 @@ public:
         return std::isfinite(q.x) && std::isfinite(q.y);
     }
 
-    static Rect grown(const Rect& r, double by) {
-        return {r.x - by, r.y - by, r.width + 2.0 * by, r.height + 2.0 * by};
-    }
-
-    void draw_series(const Panel& p, const Series& s, Color base) {
-        const Color color = with_opacity(base, s.opacity);
+    void draw_series(const Panel& p, const Series& s, Color color) {
         const double line_pt = s.line_width_pt.value_or(theme_.line_width_pt);
         if (s.line) {
             const Stroke stroke = line_stroke(line_pt, color, s.dash);
-            double period = 0.0;
-            for (const double d : stroke.dash_mm) period += d;
-            // Far enough out that no line end or corner shows inside.
-            const Rect area = grown(p.box, 5.0 * stroke.width_mm + 1.0);
             std::vector<Point> run;
             auto flush = [&] {
-                const std::vector<Point> line =
-                    detail::simplify(run, kTolerance);
+                draw_line(p, run, stroke);
                 run.clear();
-                if (line.size() == 1 && stroke.dash_mm.empty()) {
-                    emit_line({line[0], line[0]}, stroke, p.box, 0.0);
-                    return;
-                }
-                for (const detail::Piece& piece : detail::cut(line, area)) {
-                    const double offset =
-                        period > 0.0 && std::isfinite(piece.before)
-                            ? std::fmod(piece.before, period)
-                            : 0.0;
-                    emit_line(piece.points, stroke, p.box, offset);
-                }
             };
             for (std::size_t i = 0; i < s.x.size(); ++i) {
                 const Point q = spot(p, s.x[i], s.y[i]);
@@ -796,6 +602,181 @@ public:
             }
         }
         if (!m.at.empty()) sheet_.items.emplace_back(std::move(m));
+    }
+
+    /// Draw a connected line, cut to the panel.
+    void draw_line(const Panel& p, const std::vector<Point>& points,
+                   const Stroke& stroke) {
+        double period = 0.0;
+        for (const double d : stroke.dash_mm) period += d;
+        // Far enough out that no line end or corner shows inside.
+        const Rect area = grown(p.box, 5.0 * stroke.width_mm + 1.0);
+        const std::vector<Point> line = simplify(points, kTolerance);
+        if (line.size() == 1 && stroke.dash_mm.empty()) {
+            emit_line({line[0], line[0]}, stroke, p.box, 0.0);
+            return;
+        }
+        for (const Piece& piece : cut(line, area)) {
+            const double offset = period > 0.0 && std::isfinite(piece.before)
+                                      ? std::fmod(piece.before, period)
+                                      : 0.0;
+            emit_line(piece.points, stroke, p.box, offset);
+        }
+    }
+
+    // ---- Bars and reference lines ----------------------------------------
+
+    /// Fraction along an axis; what a log scale cannot show is at the end
+    /// with the small values.
+    static double reach(const Axis& a, double v) {
+        const double t = a.place(v);
+        return std::isfinite(t) ? t : (a.first < a.last ? 0.0 : 1.0);
+    }
+
+    /// The part of a bar inside the panel; no width or height: none.
+    [[nodiscard]] Rect block_box(const Panel& p, const Series& s,
+                                 const Block& b) const {
+        const Axis& along = s.horizontal ? p.y : p.x;
+        const Axis& value = s.horizontal ? p.x : p.y;
+        const double length = s.horizontal ? p.box.height : p.box.width;
+        double u0 = reach(along, b.low), u1 = reach(along, b.high);
+        double v0 = reach(value, b.from), v1 = reach(value, b.to);
+        if (!s.outline) {
+            // A thin gap between neighbours, none between very thin bars.
+            const double wide = std::abs(u1 - u0) * length;
+            const double gap = wide < 2.0 * kMmPerPt
+                                   ? 0.0
+                                   : std::min(0.08 * wide, 0.7 * kMmPerPt);
+            const double by = (u1 > u0 ? 0.5 : -0.5) * gap / length;
+            if (b.gap_low) u0 += by;
+            if (b.gap_high) u1 -= by;
+        }
+        for (double* t : {&u0, &u1, &v0, &v1}) *t = std::clamp(*t, 0.0, 1.0);
+        if (u0 > u1) std::swap(u0, u1);
+        if (v0 > v1) std::swap(v0, v1);
+        if (s.horizontal) {
+            std::swap(u0, v0);
+            std::swap(u1, v1);
+        }
+        return {p.box.x + u0 * p.box.width, p.box.y + v0 * p.box.height,
+                (u1 - u0) * p.box.width, (v1 - v0) * p.box.height};
+    }
+
+    void draw_bars(const Panel& p, const std::vector<Series>& series) {
+        const Series* chart = nullptr;
+        for (std::size_t i = 0; i < series.size(); ++i) {
+            const Series& s = series[i];
+            const std::vector<Block>& blocks = p.bars.blocks[i];
+            if (s.kind == SeriesKind::Bars) chart = &s;
+            if (s.outline) {
+                draw_steps(p, blocks, p.colors[i]);
+                continue;
+            }
+            for (const Block& b : blocks) {
+                const Rect r = block_box(p, s, b);
+                if (!(r.width > 0.0 && r.height > 0.0)) continue;
+                sheet_.items.emplace_back(
+                    filled(rectangle(r), p.colors[i], "bar"));
+            }
+        }
+        // The line where bars start, when they go both ways from it.
+        if (chart == nullptr) return;
+        const Axis& value = chart->horizontal ? p.x : p.y;
+        const double t = value.place(0.0);
+        if (!(t > 1e-9 && t < 1.0 - 1e-9)) return;
+        const Rect& b = p.box;
+        const double x = b.x + t * b.width, y = b.y + t * b.height;
+        if (chart->horizontal) {
+            ruler({x, b.y}, {x, b.y + b.height}, theme_.frame_width_pt,
+                  theme_.frame, "zero");
+        } else {
+            ruler({b.x, y}, {b.x + b.width, y}, theme_.frame_width_pt,
+                  theme_.frame, "zero");
+        }
+    }
+
+    /// The outline of a histogram, from the base up and back to it. Empty
+    /// bins have none.
+    void draw_steps(const Panel& p, const std::vector<Block>& blocks,
+                    Color color) {
+        Stroke stroke = line_stroke(theme_.line_width_pt, color, {});
+        stroke.join = LineJoin::Miter;
+        std::vector<Point> line;
+        auto add = [&](double x, double y) {
+            const Point q{p.box.x + reach(p.x, x) * p.box.width,
+                          p.box.y + reach(p.y, y) * p.box.height};
+            if (line.empty() || !(line.back() == q)) line.push_back(q);
+        };
+        for (std::size_t i = 0; i < blocks.size(); ++i) {
+            const Block& b = blocks[i];
+            if (b.to == b.from) continue;
+            if (line.empty()) add(b.low, b.from);
+            add(b.low, b.to);
+            add(b.high, b.to);
+            if (i + 1 == blocks.size() ||
+                blocks[i + 1].to == blocks[i + 1].from) {
+                add(b.high, b.from);
+                draw_line(p, line, stroke);
+                line.clear();
+            }
+        }
+    }
+
+    void draw_rule(Panel& p, const std::vector<Series>& series,
+                   std::size_t index) {
+        const Series& s = series[index];
+        const Color color = p.colors[index];
+        const Rect& b = p.box;
+        const Stroke stroke = line_stroke(
+            s.line_width_pt.value_or(theme_.line_width_pt), color, s.dash);
+        const double em = theme_.label_size_pt * kMmPerPt;
+        const double t = s.horizontal ? p.y.place(s.y[0]) : p.x.place(s.x[0]);
+        if (!(t >= 0.0 && t <= 1.0)) return;
+        const double x = b.x + t * b.width, y = b.y + t * b.height;
+        if (s.horizontal) {
+            emit_line({{b.x, y}, {b.x + b.width, y}}, stroke, b, 0.0);
+        } else {
+            emit_line({{x, b.y + b.height}, {x, b.y}}, stroke, b, 0.0);
+        }
+        if (s.text.empty()) return;
+        // The text stands beside the upper or right end of the line, on
+        // the side with room, clear of the texts before it.
+        const double w = width(s.text, em), cap = capital(em);
+        const double gap = 0.45 * em, row = cap + kDescent * em;
+        Rect r{0.0, 0.0, w, row};
+        if (s.horizontal) {
+            r.x = b.x + b.width - gap - w;
+            r.y = y + 0.5 * stroke.width_mm + 0.6 * gap;
+            if (r.y + row > b.y + b.height) r.y = y - 0.6 * gap - row;
+        } else {
+            r.x = x + gap;
+            r.y = b.y + b.height - gap - row;
+            Rect left = r;
+            left.x = x - gap - w;
+            if (r.x + w > b.x + b.width ||
+                (left.x >= b.x &&
+                 covered(p, series, left) < covered(p, series, r) - 1e-6)) {
+                r = left;
+            }
+        }
+        for (std::size_t k = 0; k < p.notes.size(); ++k) {
+            const Rect& n = p.notes[k];
+            if (r.x < n.x + n.width && n.x < r.x + w && r.y < n.y + row &&
+                n.y < r.y + row) {
+                if (s.horizontal) {
+                    r.x = n.x - gap - w;
+                } else {
+                    r.y = n.y - 0.3 * em - row;
+                }
+                k = static_cast<std::size_t>(-1);  // look at all again
+            }
+        }
+        p.notes.push_back(r);
+        sheet_.items.emplace_back(filled(rectangle(grown(r, 0.1 * em)),
+                                         theme_.legend_background,
+                                         "rule-panel"));
+        text({r.x, r.y + kDescent * em}, theme_.label_size_pt, s.text,
+             theme_.text, HAlign::Left, VAlign::Baseline, "rule-text");
     }
 
     void emit_line(const std::vector<Point>& points,
@@ -833,9 +814,14 @@ public:
         for (std::size_t i = 0; i < p.x.ticks.at.size(); ++i) {
             const double x = x_tick(p.x.ticks.at[i], tick, "tick-x");
             if (!p.x.numbers) continue;
-            text({x, b.y - tick - pad}, theme_.tick_size_pt,
-                 p.x.ticks.labels[i], theme_.tick_text, HAlign::Center,
-                 VAlign::Top, "number-x");
+            // Turned names end at their tick.
+            const double drop =
+                p.x.angle == 45 ? 0.5 * capital(em) * std::sqrt(0.5) : 0.0;
+            text({x, b.y - tick - pad - drop}, theme_.tick_size_pt,
+                 p.x.ticks.labels[i], theme_.tick_text,
+                 p.x.angle == 0 ? HAlign::Center : HAlign::Right,
+                 p.x.angle == 0 ? VAlign::Top : VAlign::Middle, "number-x",
+                 FontWeight::Regular, p.x.angle);
         }
         for (std::size_t i = 0; i < p.y.ticks.at.size(); ++i) {
             const double y = y_tick(p.y.ticks.at[i], tick, "tick-y");
@@ -849,7 +835,7 @@ public:
         // Lower edge of what stands under the frame so far.
         double under = b.y - (p.x.ticks.at.empty() ? 0.0 : tick);
         if (p.x.numbers && !p.x.ticks.at.empty()) {
-            under -= pad + capital(em) + kDescent * em;
+            under -= pad + x_row(p.x);
             const double note_top = p.x_note_drop > 0.0
                                         ? under - 0.5 * em
                                         : under - label_pad;
@@ -882,38 +868,36 @@ public:
              VAlign::Baseline, "title", FontWeight::Bold);
     }
 
-    /// Top-left corner of a legend of this size at a place in the axes.
-    [[nodiscard]] Point corner(const Rect& b, const LegendBox& l,
-                               Loc loc) const {
-        const double pad = 0.5 * l.em;
-        const double left = b.x + pad;
-        const double right = b.x + b.width - pad - l.width;
-        const double middle = b.x + 0.5 * (b.width - l.width);
-        const double top = b.y + b.height - pad;
-        const double bottom = b.y + pad + l.height;
-        const double centre = b.y + 0.5 * (b.height + l.height);
-        switch (loc) {
-        case Loc::UpperLeft: return {left, top};
-        case Loc::LowerLeft: return {left, bottom};
-        case Loc::LowerRight: return {right, bottom};
-        case Loc::CenterRight: return {right, centre};
-        case Loc::CenterLeft: return {left, centre};
-        case Loc::UpperCenter: return {middle, top};
-        case Loc::LowerCenter: return {middle, bottom};
-        case Loc::Center: return {middle, centre};
-        case Loc::Best:
-        case Loc::OutsideRight:
-        case Loc::UpperRight: break;
-        }
-        return {right, top};
-    }
-
     /// How much data a rectangle covers: line length plus marker widths.
     [[nodiscard]] double covered(const Panel& p,
                                  const std::vector<Series>& series,
                                  const Rect& r) const {
         double sum = 0.0;
-        for (const Series& s : series) {
+        auto shared = [&r](const Rect& b) {  // area in common
+            const double w = std::min(r.x + r.width, b.x + b.width) -
+                             std::max(r.x, b.x);
+            const double h = std::min(r.y + r.height, b.y + b.height) -
+                             std::max(r.y, b.y);
+            return std::max(w, 0.0) * std::max(h, 0.0);
+        };
+        for (const Rect& n : p.notes) sum += 5.0 * shared(n);
+        for (std::size_t k = 0; k < series.size(); ++k) {
+            const Series& s = series[k];
+            for (const Block& b : p.bars.blocks[k]) {
+                sum += shared(block_box(p, s, b));
+            }
+            if (s.kind == SeriesKind::Rule) {
+                const Rect& b = p.box;
+                const double x = b.x + p.x.place(s.x.empty() ? 0.0 : s.x[0]) *
+                                           b.width;
+                const double y = b.y + p.y.place(s.y.empty() ? 0.0 : s.y[0]) *
+                                           b.height;
+                if (s.horizontal ? y >= r.y && y <= r.y + r.height
+                                 : x >= r.x && x <= r.x + r.width) {
+                    sum += s.horizontal ? r.width : r.height;
+                }
+            }
+            if (s.kind != SeriesKind::Curve) continue;
             const double size =
                 s.marker == Marker::None
                     ? 0.0
@@ -946,14 +930,29 @@ public:
         if (entries.empty()) {
             from_series(series, p.colors, o.marker_scale, entries);
         }
-        return legend_box(std::move(entries), o.columns, o.title);
+        if (o.loc != Loc::OutsideBelow || o.columns > 0) {
+            return legend_box(std::move(entries), o.columns, o.title);
+        }
+        for (int n = static_cast<int>(entries.size());; --n) {
+            LegendBox box = legend_box(entries, n, o.title);
+            if (n <= 1 || box.width <= p.box.width) return box;
+        }
     }
 
-    /// Room for a legend beside the panel, right of everything else.
+    /// Room for a legend beside or below the panel, outside of everything
+    /// else.
     void measure_legend(Panel& p, const std::vector<Series>& series,
                         const LegendOptions& o) const {
         const LegendBox box = panel_legend(p, series, o);
         if (box.entries.empty()) return;
+        if (o.loc == Loc::OutsideBelow) {
+            p.legend_gap = p.margins.bottom + 0.5 * box.em;
+            p.margins.bottom = p.legend_gap + box.height;
+            const double over = 0.5 * (box.width - p.box.width);
+            p.margins.left = std::max(p.margins.left, over);
+            p.margins.right = std::max(p.margins.right, over);
+            return;
+        }
         p.legend_gap = p.margins.right + theme_.panel_gap_pt * kMmPerPt;
         p.margins.right = p.legend_gap + box.width;
         p.margins.bottom =
@@ -967,6 +966,11 @@ public:
         if (o.loc == Loc::OutsideRight) {
             draw_legend(box, {p.box.x + p.box.width + p.legend_gap,
                               p.box.y + p.box.height});
+            return;
+        }
+        if (o.loc == Loc::OutsideBelow) {
+            draw_legend(box, {p.box.x + 0.5 * (p.box.width - box.width),
+                              p.box.y - p.legend_gap});
             return;
         }
         auto area = [&](Point at) {
@@ -1007,15 +1011,17 @@ struct Range {
     [[nodiscard]] bool empty() const { return low > high; }
 };
 
-/// Limits around images and data. Nothing is added at an edge that belongs
-/// to an image.
-std::pair<double, double> image_limits(const Range& image, const Range& data,
-                                       double margin) {
-    const double low = std::min(image.low, data.low);
-    const double high = std::max(image.high, data.high);
+/// Limits around images, bars and data. Nothing is added at an edge that
+/// belongs to an image or to the base of bars.
+std::pair<double, double> firm_limits(const Range& firm, const Range& data,
+                                      double margin) {
+    const double limit = 0.4 * std::numeric_limits<double>::max();
+    const double low = std::max(std::min(firm.low, data.low), -limit);
+    const double high = std::min(std::max(firm.high, data.high), limit);
+    if (low == high) return {low, low + 1.0};  // bars without a length
     const double extra = margin * (high - low);
-    return {low < image.low ? low - extra : low,
-            high > image.high ? high + extra : high};
+    return {low < firm.low ? low - extra : low,
+            high > firm.high ? high + extra : high};
 }
 
 /// Limits around the data, with a margin and never of zero length.
@@ -1271,7 +1277,32 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 return unexpected(ok.error());
             }
             if (!s.label.empty()) at += " (\"" + s.label + "\")";
-            if (s.x.size() != s.y.size()) {
+            if (Expected<void> ok = check_text(s.text, FontWeight::Regular,
+                                               at); !ok) {
+                return unexpected(ok.error());
+            }
+            for (const std::string& name : s.names) {
+                if (Expected<void> ok = check_text(name, FontWeight::Regular,
+                                                   at); !ok) {
+                    return unexpected(ok.error());
+                }
+            }
+            if (s.kind == SeriesKind::Rule &&
+                !std::isfinite(s.horizontal ? s.y[0] : s.x[0])) {
+                return invalid(at + ": the place of the line is not a finite "
+                                    "number");
+            }
+            if (s.kind == SeriesKind::Bars) {
+                if ((s.horizontal ? a.y : a.x).scale == Scale::Log) {
+                    return invalid(at + ": bars need a linear axis along "
+                                        "their positions");
+                }
+                if (s.stacked && (s.horizontal ? a.x : a.y).scale ==
+                                     Scale::Log) {
+                    return invalid(at + ": stacked bars need a linear axis");
+                }
+            }
+            if (s.kind == SeriesKind::Curve && s.x.size() != s.y.size()) {
                 return invalid(at + ": x has " + std::to_string(s.x.size()) +
                                " values, y has " +
                                std::to_string(s.y.size()));
@@ -1396,9 +1427,25 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         const Axes::Data& a = *f.axes[i]->data_;
         std::size_t next = 0;
         for (const Series& s : a.series) {
-            panels[i].colors.push_back(
-                s.color ? *s.color : theme.cycle[next++ % theme.cycle.size()]);
+            const bool filled_too =
+                std::ranges::count_if(a.series, [](const Series& other) {
+                    return other.kind == SeriesKind::Histogram &&
+                           !other.outline;
+                }) > 1;
+            const double opacity =
+                !s.own_opacity && !s.outline && filled_too ? 0.6 : s.opacity;
+            const Color c =
+                s.color                        ? *s.color
+                : s.kind == SeriesKind::Rule   ? theme.muted
+                                               : theme.cycle[next++ %
+                                                             theme.cycle.size()];
+            panels[i].colors.push_back(with_opacity(c, opacity));
         }
+        auto bars = place_bars(a.series);
+        if (!bars) {
+            return invalid(panel_name(a) + ", " + bars.error().message);
+        }
+        panels[i].bars = std::move(*bars);
         for (std::size_t k = 0; k < a.images.size(); ++k) {
             const ImagePlot& im = a.images[k];
             auto mapper = detail::ColorMapper::make(
@@ -1455,8 +1502,10 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
 
         for (std::size_t g = 0; g < n; ++g) {
             if (group[g] != g) continue;
-            Range data, images;
+            // `firm`: no space is added at its ends.
+            Range data, images, firm;
             bool turned = false, whole = false;
+            const std::vector<std::string>* names = nullptr;
             const AxisSettings* ticks = nullptr;
             std::optional<std::pair<double, double>> set;
             for (std::size_t i = g; i < n; ++i) {
@@ -1477,7 +1526,45 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                     images.add(a, Scale::Linear);
                     images.add(b, Scale::Linear);
                 }
+                const BarPlan& bars = panels[i].bars;
+                for (std::size_t k = 0; k < bars.blocks.size(); ++k) {
+                    const Series& s = f.axes[i]->data_->series[k];
+                    const bool along = s.horizontal != horizontal;
+                    if (s.kind == SeriesKind::Rule && along) {
+                        data.add(horizontal ? s.x[0] : s.y[0], mine.scale);
+                    }
+                    if (s.kind == SeriesKind::Bars && along &&
+                        !s.names.empty()) {
+                        if (names != nullptr && *names != s.names) {
+                            return invalid("panels that share an axis need "
+                                           "the same names of bars on it");
+                        }
+                        names = &s.names;
+                        turned = s.horizontal;
+                    }
+                    if (s.kind != SeriesKind::Bars &&
+                        s.kind != SeriesKind::Histogram) {
+                        continue;
+                    }
+                    if (along && s.kind == SeriesKind::Bars) {
+                        firm.add(bars.low, Scale::Linear);
+                        firm.add(bars.high, Scale::Linear);
+                        continue;
+                    }
+                    if (!along && mine.scale == Scale::Linear) {
+                        firm.add(0.0, Scale::Linear);
+                    }
+                    for (const Block& b : bars.blocks[k]) {
+                        data.add(along ? b.low : b.from, mine.scale);
+                        data.add(along ? b.high : b.to, mine.scale);
+                        // The shortest bar on a log axis has a length too.
+                        if (!along && mine.scale == Scale::Log) {
+                            data.add(0.5 * b.to, mine.scale);
+                        }
+                    }
+                }
                 for (const Series& s : f.axes[i]->data_->series) {
+                    if (s.kind != SeriesKind::Curve) continue;
                     const auto& v = horizontal ? s.x : s.y;
                     const auto& other = horizontal ? s.y : s.x;
                     for (std::size_t k = 0; k < v.size(); ++k) {
@@ -1488,11 +1575,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             if (!images.empty() && settings(g).scale == Scale::Log) {
                 return invalid("an axis shared with an image must be linear");
             }
+            if (!images.empty()) {
+                firm.add(images.low, Scale::Linear);
+                firm.add(images.high, Scale::Linear);
+            }
             auto limits =
-                images.empty()
+                firm.empty()
                     ? automatic_limits(data, settings(g).scale,
                                        theme.data_margin)
-                    : image_limits(images, data, theme.data_margin);
+                    : firm_limits(firm, data, theme.data_margin);
             if (turned) std::swap(limits.first, limits.second);
             if (set) limits = *set;
             for (std::size_t i = g; i < n; ++i) {
@@ -1501,6 +1592,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 axis.first = limits.first;
                 axis.last = limits.second;
                 axis.whole = whole;
+                axis.names = names;
             }
             for (std::size_t i = g; i < n; ++i) {
                 if (group[i] != g) continue;
@@ -1608,7 +1700,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             }
             lay.measure(p, a.x, a.y, a.title);
             if (p.bar) lay.measure_bar(p, *a.colorbar);
-            if (a.legend && a.legend->loc == Loc::OutsideRight) {
+            if (a.legend && (a.legend->loc == Loc::OutsideRight ||
+                             a.legend->loc == Loc::OutsideBelow)) {
                 lay.measure_legend(p, a.series, *a.legend);
             }
             columns.need_before(a.cell.column, p.margins.left);
@@ -1704,9 +1797,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         for (std::size_t k = 0; k < a.images.size(); ++k) {
             lay.draw_image(p, a.images[k], p.mappers[k]);
         }
-        if (a.grid_shown()) lay.draw_grid(p);
+        if (a.grid_shown()) lay.draw_grid(p, a.grid.value_or(false));
+        lay.draw_bars(p, a.series);
         for (std::size_t k = 0; k < a.series.size(); ++k) {
-            lay.draw_series(p, a.series[k], p.colors[k]);
+            const Series& s = a.series[k];
+            if (s.kind == SeriesKind::Curve) {
+                lay.draw_series(p, s, p.colors[k]);
+            } else if (s.kind == SeriesKind::Rule) {
+                lay.draw_rule(panels[i], a.series, k);
+            }
         }
         lay.draw_frame(p, a.x, a.y, a.title);
         if (p.bar) {

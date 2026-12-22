@@ -15,7 +15,7 @@
 | D-9 | 2026-12-22 | The default look is ImPlot's, with a light version for papers and documents; `docs/style/` is the target. Final details are approved in milestone 1 | The owner likes the look of Akymon's windows |
 | D-10 | 2026-12-22 | PDFs embed only the glyphs they use, with hinting kept | About 98 % smaller; without hinting small text could look softer in some viewers |
 | D-11 | 2026-12-22 | The library is under the MIT licence and uses nothing under a copyleft licence (GPL, LGPL and similar); permissive ones such as Apache 2.0 are fine | Owner's choice |
-| D-12 | 2026-12-22 | The font in each PDF carries its full licence text, about 5 kB. Picked by Claude, not yet confirmed by the owner | The font's licence asks for its notice in every copy; easy to change later |
+| D-12 | 2026-12-22 | The font in each PDF carries its full licence text, about 5 kB. Confirmed by the owner on 2026-12-22 | The font's licence asks for its notice in every copy |
 | D-13 | 2026-12-22 | Colour maps beside `viridis` and `turbo`: `balance` for signed data, `romaO` for phase | `balance` shows both signs equally strongly; `romaO` keeps phases apart best for normal and red-green colour-blind vision |
 | D-14 | 2026-12-22 | Panels in a grid, shared axes, equal aspect and the legend below the figure belong to milestone 1 in a simple form | The spot diagram needs them |
 | D-15 | 2026-12-22 | Our own PNG renderer | Fits the display list; whole-number arithmetic after rounding to 1/256 pixel gives the same bytes from every compiler |
@@ -32,6 +32,11 @@
 | D-26 | 2026-12-22 | One grid per figure, with spans and size ratios; panels that share an axis with an equal-scaled panel take its exact width or height | Cross-sections line up with their image without manual sizes |
 | D-27 | 2026-12-22 | A read-out block in the core: small grey names above large bold values | The reference beam profile has it |
 | D-28 | 2026-12-22 | The colour bar as drawn is part of the default look: 10 pt wide, 8 pt from its panel, with the panel's frame, ticks and text sizes | Approved by the owner from rendered figures in both themes |
+| D-29 | 2026-12-22 | Repeated `bar()` calls stand side by side; `.stacked` puts a series on the one before | Grouped and stacked charts without arithmetic; matplotlib draws them on top of each other |
+| D-30 | 2026-12-22 | `barh()` lists names from the top down | Reading order; matplotlib starts at the bottom |
+| D-31 | 2026-12-22 | Bins follow from the data (numpy's `auto`, at most 200), histograms of a panel share them, whole numbers get whole widths | Ten bins hide the shape; different bins cannot be compared |
+| D-32 | 2026-12-22 | `histogram()` is a function of its own and reports what it left out | The numbers are useful without a figure |
+| D-33 | 2026-12-22 | `axvline()` and `axhline()` with a text beside the line; `Loc::OutsideBelow` for legends | The reference figures need them |
 
 ## Open (recommendation first)
 
