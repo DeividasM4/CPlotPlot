@@ -1,0 +1,47 @@
+# Roadmap
+
+Each milestone ends with its "done" list checked on Windows and Linux.
+
+## 0. Base (this branch)
+- [x] SVG and PDF writers, font reader and tests, independent of Akymon
+- [x] CMake build and documents
+- [ ] CI green on Windows and Linux
+
+## 1. First figures
+Figure and Axes, layout, themes, line and scatter, SVG and PNG.
+1. Style candidates; the owner picks one (STYLE_GUIDE).
+2. Display list: colour, opacity, dashes, clipping, markers, free rotation.
+3. Ticks (linear and log), labels, automatic margins, simple legend.
+4. PNG renderer and the in-memory image; `show()`.
+
+**Done when**
+- a line plot and a scatter need no manual spacing;
+- SVG and PNG of the same figure agree in layout within 0.1 mm;
+- tick values are tested against hand-made cases: tiny ranges, huge offsets,
+  one point, no data.
+
+## 2. Akymon's figures
+PDF with colour, images, compression and font subsets; `imshow` with a colour
+bar; subplots and gridspec; full legends; equal aspect and shared axes.
+
+**Done when** three Akymon exports are reproduced side by side with today's
+matplotlib version and the owner prefers or accepts the new ones: a spot
+diagram, an MTF plot, a POP image.
+
+## 3. More 2D
+Bar (grouped, stacked, horizontal), histogram, polar axes.
+
+**Done when** histogram counts match an independent count, including values
+on the bin edges, and polar labels do not collide at small sizes.
+
+## 4. 3D surface
+`plot_surface` with view angles, colour map, axes box and labels, drawn back
+to front on the CPU.
+
+**Done when** a saddle and a peak look right from eight view directions.
+Known limit: surfaces that cut through each other can be drawn in the wrong
+order in SVG and PDF.
+
+## 5. Add-on and Akymon
+Spot diagram, ray fan and layout helpers. Akymon's graph export switches
+over after Akymon 1.0; that work is planned in Akymon's repository.

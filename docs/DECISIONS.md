@@ -1,0 +1,23 @@
+# Decisions
+
+## Made
+
+| ID | Date | Decision | Why |
+|---|---|---|---|
+| D-1 | 2026-12-22 | Files and in-memory images only; no GPU backend and no interactive plots | Covers the need; ImPlot already does interaction |
+| D-2 | 2026-12-22 | A repository of its own, C++20, no Python | Usable outside Akymon |
+| D-3 | 2026-12-22 | Akymon's SVG and PDF writers are copied once, not linked | The library must not depend on Akymon while Akymon depends on it |
+| D-4 | 2026-12-22 | matplotlib-like names with option structs | Familiar, and checked by the compiler |
+| D-5 | 2026-12-22 | Themes from the first milestone, with a default better than matplotlib's | The bare look was a reason to start the library |
+| D-6 | 2026-12-22 | `show()` opens a temporary file in the system viewer; apps use the in-memory image | No window code in the library |
+
+## Open (recommendation first)
+
+| No. | Question | Options | Needed by |
+|---|---|---|---|
+| 1 | Licence of the library | (a) private for now; (b) MIT or similar | before anyone else uses it |
+| 2 | PNG renderer | (a) our own small anti-aliased path filler: fits the display list and gives the same bytes everywhere; (b) an existing one | milestone 1 |
+| 3 | Compression for PNG and PDF | (a) a small vendored library such as miniz, licence and version to be checked; (b) uncompressed at first | milestone 1 |
+| 4 | Text in SVG | (a) draw glyph outlines, with a setting for real text; (b) embed the font in each file | milestone 1 |
+| 5 | Errors in the public API | (a) `Expected`, as in the copied code and Akymon; (b) exceptions | milestone 1 |
+| 6 | The name | (a) keep CPlotPlot; (b) another, if a similar project gets in the way | before the first release |

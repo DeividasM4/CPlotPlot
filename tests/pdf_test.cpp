@@ -1,0 +1,433 @@
+/// @file
+/// The PDF writer read back with the test reader (pdf_test_reader.hpp, no shared code). Oracles: the
+/// cross-reference offsets found by searching the bytes, 1 mm = 72/25.4
+/// pt by hand, ISO 216 / Letter sizes, FreeType's DejaVu advance widths
+/// (font_test.cpp) for the alignment arithmetic, the pinned font bytes,
+/// and the strings of the display list through the ToUnicode CMap.
+
+#include <cplotplot/version.hpp>
+#include <cplotplot/error.hpp>
+#include <cplotplot/font.hpp>
+#include <cplotplot/pdf.hpp>
+
+#include "pdf_test_reader.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+using namespace cplotplot;
+namespace t = cplotplot::test;
+
+const std::string kMicro = "Ø 25.4 ′ µm";  // Ø 25.4 ′ µm
+
+/// mm -> pt by hand.
+double pt(double mm) { return mm * 72.0 / 25.4; }
+
+/// Three pages: A4 with lines, a dashed thick path, a filled triangle,
+/// a circle and four texts; A3 with one chain line; Letter empty.
+std::vector<Sheet> sample() {
+    Sheet a4 = make_sheet(PageFormat::A4);
+    a4.items.emplace_back(polyline(std::vector<Point>{{10, 20}, {30, 40}},
+                                   false, Stroke{kThinLineMm}, "line"));
+    a4.items.emplace_back(polyline(
+        std::vector<Point>{{50, 20}, {80, 20}, {80, 60}}, false,
+        Stroke{kThickLineMm, LineType::Dashed}, "dashed"));
+    PathItem tri = polyline(std::vector<Point>{{5, 5}, {8, 6}, {5, 7}}, true,
+                            Stroke{}, "arrow");
+    tri.paint = Paint::Fill;
+    a4.items.emplace_back(tri);
+    a4.items.emplace_back(
+        circle({200, 150}, 3.0, Stroke{kThinLineMm}, Paint::Stroke, "circle"));
+    TextItem micro;
+    micro.at = {100, 50};
+    micro.size_mm = 3.5;
+    micro.text = kMicro;
+    a4.items.emplace_back(micro);
+    TextItem centred;
+    centred.at = {150, 100};
+    centred.size_mm = 5.0;
+    centred.text = "A";
+    centred.h_align = HAlign::Center;
+    centred.v_align = VAlign::Middle;
+    a4.items.emplace_back(centred);
+    TextItem up;
+    up.at = {200, 100};
+    up.size_mm = 4.0;
+    up.text = "W";
+    up.h_align = HAlign::Right;
+    up.v_align = VAlign::Top;
+    up.rotation = TextRotation::Ccw90;
+    a4.items.emplace_back(up);
+    TextItem empty;  // writes nothing
+    empty.at = {1, 1};
+    a4.items.emplace_back(empty);
+
+    Sheet a3 = make_sheet(PageFormat::A3);
+    a3.items.emplace_back(polyline(std::vector<Point>{{0, 148.5}, {420, 148.5}},
+                                   false, Stroke{kThinLineMm, LineType::Chain},
+                                   "axis"));
+    return {a4, a3, make_sheet(PageFormat::Letter)};
+}
+
+std::string write(const std::vector<Sheet>& sheets, const PdfInfo& info = {}) {
+    auto r = write_pdf(sheets, info);
+    REQUIRE(r.has_value());
+    return *r;
+}
+
+/// The number before @p op in a token list, at the first occurrence of the
+/// sequence of tokens ending in op.
+double number(const std::string& s) { return std::strtod(s.c_str(), nullptr); }
+
+/// Index of the first token equal to @p tok at or after @p from.
+std::size_t find_tok(const std::vector<std::string>& v, const std::string& tok,
+                     std::size_t from = 0) {
+    for (std::size_t i = from; i < v.size(); ++i) {
+        if (v[i] == tok) return i;
+    }
+    FAIL("token not found: " << tok);
+    return v.size();
+}
+
+/// The text of a Tj hex string through the ToUnicode map.
+std::u32string decode_tj(const std::string& hex,
+                         const std::map<std::uint32_t, std::u32string>& map) {
+    REQUIRE(hex.front() == '<');
+    REQUIRE(hex.back() == '>');
+    std::u32string out;
+    for (std::size_t k = 1; k + 4 <= hex.size() - 1; k += 4) {
+        const std::uint32_t code = t::hex_value(hex.substr(k, 4));
+        REQUIRE(map.count(code) == 1);
+        out += map.at(code);
+    }
+    return out;
+}
+
+/// Pages in /Kids order.
+std::vector<std::size_t> pages(const t::PdfDoc& d) {
+    const std::string cat = t::object(d, 1);
+    CHECK(cat.find("/Type /Catalog") != std::string::npos);
+    const std::string tree = t::object(d, t::dict_ref(cat, "/Pages "));
+    CHECK(tree.find("/Type /Pages") != std::string::npos);
+    std::vector<std::size_t> out;
+    std::size_t i = tree.find("/Kids [") + 7;
+    while (tree[i] != ']') {
+        out.push_back(t::parse_uint(tree, i));
+        REQUIRE(tree.compare(i, 4, " 0 R") == 0);
+        i += 4;
+        if (tree[i] == ' ') ++i;
+    }
+    CHECK(t::dict_uint(tree, "/Count ") == out.size());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("pdf: cross-reference table, trailer and page tree") {
+    const t::PdfDoc d = t::read_pdf(write(sample()));
+    // read_pdf checked every offset; the table has no gaps: 3 + 5 font
+    // objects + 2 per page.
+    CHECK(d.offsets.size() == 1 + 8 + 2 * 3);
+    CHECK(t::dict_uint(d.trailer, "/Size ") == d.offsets.size());
+    CHECK(t::dict_ref(d.trailer, "/Root ") == 1);
+    const std::size_t info = t::dict_ref(d.trailer, "/Info ");
+    CHECK(t::object(d, info).find("/Producer (CPlotPlot " +
+                                  std::string(cplotplot::version()) + ")") !=
+          std::string::npos);
+    // /ID: two equal 16-byte hex strings.
+    const std::size_t id = d.trailer.find("/ID [<");
+    REQUIRE(id != std::string::npos);
+    const std::string a = d.trailer.substr(id + 6, 32);
+    CHECK(d.trailer.substr(id + 38, 4) == "> <" + a.substr(0, 1));
+    CHECK(d.trailer.substr(id + 41, 32) == a);
+    // Every object is listed: count the "obj" headers in the file.
+    std::size_t objs = 0;
+    for (std::size_t n = 1; n < d.offsets.size(); ++n) {
+        if (d.bytes.find("\n" + std::to_string(n) + " 0 obj\n") !=
+            std::string::npos) {
+            ++objs;
+        }
+    }
+    CHECK(objs == d.offsets.size() - 1);
+    CHECK(pages(d).size() == 3);
+}
+
+TEST_CASE("pdf: landscape MediaBox per page, no /Rotate") {
+    const t::PdfDoc d = t::read_pdf(write(sample()));
+    const std::vector<std::size_t> p = pages(d);
+    REQUIRE(p.size() == 3);
+    // Points by hand: A4 297 x 210 mm, A3 420 x 297 mm, Letter 792 x 612.
+    CHECK(t::object(d, p[0]).find("/MediaBox [0 0 841.8898 595.2756]") !=
+          std::string::npos);
+    CHECK(t::object(d, p[1]).find("/MediaBox [0 0 1190.5512 841.8898]") !=
+          std::string::npos);
+    CHECK(t::object(d, p[2]).find("/MediaBox [0 0 792 612]") !=
+          std::string::npos);
+    CHECK(d.bytes.find("/Rotate") == std::string::npos);
+    for (const std::size_t n : p) {
+        CHECK(t::object(d, n).find("/Parent 2 0 R") != std::string::npos);
+    }
+    // Only the page with text has the font resource.
+    CHECK(t::object(d, p[0]).find("/Font << /F1 4 0 R >>") != std::string::npos);
+    CHECK(t::object(d, p[1]).find("/Resources << >>") != std::string::npos);
+}
+
+TEST_CASE("pdf: path operators and coordinates in points") {
+    const t::PdfDoc d = t::read_pdf(write(sample()));
+    const std::vector<std::size_t> p = pages(d);
+    const std::string cs = t::stream(d, t::dict_ref(t::object(d, p[0]),
+                                                    "/Contents "));
+    const auto tok = t::tokens(cs);
+    // Thin solid line 10,20 -> 30,40 mm.
+    std::size_t i = find_tok(tok, "w");
+    CHECK(tok[i - 1] == "0.7087");  // 0.25 mm
+    i = find_tok(tok, "m", i);
+    CHECK(std::abs(number(tok[i - 2]) - pt(10)) <= 0.5e-4);
+    CHECK(std::abs(number(tok[i - 1]) - pt(20)) <= 0.5e-4);
+    CHECK(tok[i + 3] == "l");
+    CHECK(tok[i + 4] == "S");
+    CHECK(std::abs(number(tok[i + 1]) - pt(30)) <= 0.5e-4);
+    CHECK(std::abs(number(tok[i + 2]) - pt(40)) <= 0.5e-4);
+    // Dashed 0.5 mm: width 1.4173 pt, dashes 6 mm and 1.5 mm.
+    i = find_tok(tok, "w", i);
+    CHECK(tok[i - 1] == "1.4173");
+    CHECK(tok[i + 1] == "[17.0079");
+    CHECK(tok[i + 2] == "4.252]");
+    CHECK(tok[i + 3] == "0");
+    CHECK(tok[i + 4] == "d");
+    // The filled triangle closes and fills, without changing the width.
+    i = find_tok(tok, "f", i);
+    CHECK(tok[i - 1] == "h");
+    // The circle: Bézier curves ("c"), closed, ending back at (203, 150).
+    i = find_tok(tok, "c", i);
+    CHECK(std::abs(number(tok[i - 6]) - pt(203)) <= 0.5e-4);  // c1.x
+    const std::size_t stroke = find_tok(tok, "S", i);
+    CHECK(tok[stroke - 1] == "h");
+    CHECK(tok[stroke - 2] == "c");
+    CHECK(std::abs(number(tok[stroke - 4]) - pt(203)) <= 0.5e-4);
+    CHECK(std::abs(number(tok[stroke - 3]) - pt(150)) <= 0.5e-4);
+    // A3 page: chain line [24d 3d 0.5d 3d], d = 0.25 mm.
+    const std::string cs3 = t::stream(d, t::dict_ref(t::object(d, p[1]),
+                                                     "/Contents "));
+    CHECK(cs3.find("[17.0079 2.126 0.3543 2.126] 0 d") != std::string::npos);
+    // Letter page: only the initial state.
+    CHECK(t::stream(d, t::dict_ref(t::object(d, p[2]), "/Contents ")) ==
+          "0 G 0 g 0 J 1 j\n");
+}
+
+TEST_CASE("pdf: text through ToUnicode and the alignment arithmetic") {
+    const t::PdfDoc d = t::read_pdf(write(sample()));
+    const std::vector<std::size_t> p = pages(d);
+    const std::string cs = t::stream(d, t::dict_ref(t::object(d, p[0]),
+                                                    "/Contents "));
+    const std::string type0 = t::object(d, 4);
+    CHECK(type0.find("/Subtype /Type0") != std::string::npos);
+    CHECK(type0.find("/BaseFont /DejaVuSans") != std::string::npos);
+    CHECK(type0.find("/Encoding /Identity-H") != std::string::npos);
+    const auto map = t::to_unicode(t::stream(d, t::dict_ref(type0,
+                                                           "/ToUnicode ")));
+    const auto tok = t::tokens(cs);
+    std::vector<std::u32string> texts;
+    std::vector<std::vector<double>> tm;
+    for (std::size_t i = 0; i < tok.size(); ++i) {
+        if (tok[i] == "Tj") texts.push_back(decode_tj(tok[i - 1], map));
+        if (tok[i] == "Tm") {
+            std::vector<double> m;
+            for (std::size_t k = 6; k >= 1; --k) m.push_back(number(tok[i - k]));
+            tm.push_back(m);
+        }
+    }
+    REQUIRE(texts.size() == 3);  // the empty text writes nothing
+    CHECK(texts[0] == U"Ø 25.4 ′ µm");
+    CHECK(texts[1] == U"A");
+    CHECK(texts[2] == U"W");
+    REQUIRE(tm.size() == 3);
+    const double tol = 0.5e-4 + 1e-9;
+    // Left, baseline at (100, 50) mm.
+    CHECK(tm[0][0] == 1.0);
+    CHECK(std::abs(tm[0][4] - pt(100)) <= tol);
+    CHECK(std::abs(tm[0][5] - pt(50)) <= tol);
+    // Centred 'A' (advance 1401, cap 1493 of 2048) at 5 mm, middle.
+    CHECK(std::abs(tm[1][4] - pt(150 - 0.5 * 1401 * 5.0 / 2048)) <= tol);
+    CHECK(std::abs(tm[1][5] - pt(100 - 0.5 * 1493 * 5.0 / 2048)) <= tol);
+    // 'W' (2025) rotated 90 degrees, right/top at (200, 100), 4 mm: the
+    // baseline starts at x = 200 + cap, y = 100 - width.
+    CHECK(tm[2][0] == 0.0);
+    CHECK(tm[2][1] == 1.0);
+    CHECK(tm[2][2] == -1.0);
+    CHECK(tm[2][3] == 0.0);
+    CHECK(std::abs(tm[2][4] - pt(200 + 1493 * 4.0 / 2048)) <= tol);
+    CHECK(std::abs(tm[2][5] - pt(100 - 2025 * 4.0 / 2048)) <= tol);
+    // Font size 3.5 mm = 9.9213 pt.
+    CHECK(cs.find("/F1 9.9213 Tf") != std::string::npos);
+}
+
+TEST_CASE("pdf: font objects embed the full DejaVu Sans with W widths") {
+    const t::PdfDoc d = t::read_pdf(write(sample()));
+    const std::string cid = t::object(d, 5);
+    CHECK(cid.find("/Subtype /CIDFontType2") != std::string::npos);
+    CHECK(cid.find("/CIDToGIDMap /Identity") != std::string::npos);
+    CHECK(cid.find("/Registry (Adobe) /Ordering (Identity) /Supplement 0") !=
+          std::string::npos);
+    // W: glyph id -> width in 1/1000 em, read back here.
+    std::map<std::uint32_t, double> w;
+    {
+        const std::size_t at = cid.find("/W [") + 4;
+        auto tok = t::tokens(cid.substr(at, cid.rfind(" ]") - at));
+        std::size_t i = 0;
+        while (i < tok.size()) {
+            std::uint32_t g = static_cast<std::uint32_t>(number(tok[i++]));
+            REQUIRE(tok[i].front() == '[');
+            tok[i].erase(0, 1);  // first width follows the bracket
+            bool end = false;
+            while (!end) {
+                std::string v = tok[i++];
+                end = v.back() == ']';
+                if (end) v.pop_back();
+                w[g++] = number(v);
+            }
+        }
+    }
+    // Ø 1612, µ 1303, W 2025 font units of 2048 (FreeType).
+    const FontMetrics& f = dejavu_sans();
+    CHECK(w.at(f.glyph(U'\u00D8')) == 787.109375);
+    CHECK(w.at(f.glyph(U'\u00B5')) == 636.230469);
+    CHECK(w.at(f.glyph(U'W')) == doctest::Approx(988.769531).epsilon(1e-12));
+    CHECK(w.size() == 11);  // Ø space 2 5 . 4 ′ µ m A W
+    const std::string desc = t::object(d, t::dict_ref(cid, "/FontDescriptor "));
+    CHECK(desc.find("/Type /FontDescriptor") != std::string::npos);
+    CHECK(desc.find("/FontName /DejaVuSans") != std::string::npos);
+    // Ascent 1901, Descent -483, CapHeight 1493 in 1/1000 em.
+    CHECK(desc.find("/Ascent 928.222656") != std::string::npos);
+    CHECK(desc.find("/Descent -235.839844") != std::string::npos);
+    CHECK(desc.find("/CapHeight 729.003906") != std::string::npos);
+    const std::size_t ff = t::dict_ref(desc, "/FontFile2 ");
+    const std::string ttf = t::stream(d, ff);
+    const auto ref = dejavu_sans_ttf();
+    CHECK(ttf.size() == ref.size());
+    CHECK(ttf == std::string(reinterpret_cast<const char*>(ref.data()),
+                             ref.size()));
+    CHECK(t::dict_uint(t::object(d, ff), "/Length1 ") == ref.size());
+}
+
+TEST_CASE("pdf: byte-identical output, also from concurrent threads") {
+    const std::vector<Sheet> s = sample();
+    PdfInfo info;
+    info.title = "Figure";
+    info.date = "2026-11-08";
+    const std::string a = write(s, info);
+    CHECK(write(s, info) == a);
+    std::vector<std::string> out(4);
+    {
+        std::vector<std::thread> threads;
+        for (std::size_t k = 0; k < out.size(); ++k) {
+            threads.emplace_back([&, k] {
+                auto r = write_pdf(s, info);
+                if (r) out[k] = *r;
+            });
+        }
+        for (auto& th : threads) th.join();
+    }
+    for (const std::string& o : out) CHECK(o == a);
+    // A different input changes the /ID.
+    PdfInfo other = info;
+    other.title = "Figure 2";
+    const t::PdfDoc d1 = t::read_pdf(a);
+    const t::PdfDoc d2 = t::read_pdf(write(s, other));
+    CHECK(d1.trailer.substr(d1.trailer.find("/ID")) !=
+          d2.trailer.substr(d2.trailer.find("/ID")));
+}
+
+TEST_CASE("pdf: a sheet without text has no font objects") {
+    Sheet s = make_sheet(PageFormat::A4);
+    s.items.emplace_back(polyline(std::vector<Point>{{0, 0}, {1, 1}}, false,
+                                  Stroke{}, ""));
+    const std::string bytes = write({s});
+    const t::PdfDoc d = t::read_pdf(bytes);
+    CHECK(d.offsets.size() == 1 + 3 + 2);
+    CHECK(bytes.find("/FontFile2") == std::string::npos);
+    CHECK(bytes.size() < 2000);
+}
+
+TEST_CASE("pdf: /Info strings and dates") {
+    const std::vector<Sheet> s{make_sheet(PageFormat::A4)};
+    auto info_of = [&](const PdfInfo& in) {
+        const t::PdfDoc d = t::read_pdf(write(s, in));
+        return t::object(d, t::dict_ref(d.trailer, "/Info "));
+    };
+    PdfInfo in;
+    in.title = "a(b)\\c";
+    in.date = "2024-02-29";
+    in.creator = "my_tool 1.0";
+    std::string info = info_of(in);
+    CHECK(info.find("/Title (a\\(b\\)\\\\c)") != std::string::npos);
+    CHECK(info.find("/CreationDate (D:20240229)") != std::string::npos);
+    CHECK(info.find("/Creator (my_tool 1.0)") != std::string::npos);
+    // Non-ASCII: UTF-16BE with BOM; "Linsė Ø" (ė U+0117, Ø U+00D8).
+    in.title = "Linsė Ø";
+    info = info_of(in);
+    CHECK(info.find("/Title <FEFF004C0069006E007301170020" "00D8>") !=
+          std::string::npos);
+    // Invalid dates and empty fields are omitted; no clock is read.
+    for (const char* bad : {"2026-02-29", "2026-13-01", "2026-00-10",
+                            "2026-1-01", "08.11.2026", "", "2026-04-31"}) {
+        in.date = bad;
+        in.title.clear();
+        in.creator.clear();
+        info = info_of(in);
+        CHECK(info.find("/CreationDate") == std::string::npos);
+        CHECK(info.find("/Title") == std::string::npos);
+        CHECK(info.find("/Creator") == std::string::npos);
+    }
+}
+
+TEST_CASE("pdf: refusals") {
+    auto code_of = [](const std::vector<Sheet>& s, const PdfInfo& in = {}) {
+        const auto r = write_pdf(s, in);
+        REQUIRE_FALSE(r.has_value());
+        return r.error().code;
+    };
+    CHECK(code_of({}) == code::kSheetInvalid);
+    Sheet s = make_sheet(PageFormat::A4);
+    s.items.emplace_back(polyline(std::vector<Point>{{0, 0}, {std::nan(""), 1}},
+                                  false, Stroke{}, ""));
+    CHECK(code_of({s}) == code::kSheetInvalid);
+    s.items.clear();
+    s.items.emplace_back(polyline(std::vector<Point>{{0, 0}, {2e5, 1}}, false,
+                                  Stroke{}, ""));
+    CHECK(code_of({s}) == code::kSheetInvalid);
+    s.items.clear();
+    s.items.emplace_back(polyline(std::vector<Point>{{0, 0}, {1, 1}}, false,
+                                  Stroke{0.0}, ""));
+    CHECK(code_of({s}) == code::kSheetInvalid);
+    s.items.clear();
+    TextItem tx;
+    tx.text = "x";
+    tx.size_mm = 0.0;
+    s.items.emplace_back(tx);
+    CHECK(code_of({s}) == code::kSheetInvalid);
+    s.items.clear();
+    tx.size_mm = 3.5;
+    tx.text = "\U0010FFFD";
+    s.items.emplace_back(tx);
+    CHECK(code_of({s}) == code::kFontMissingGlyph);
+    s.items.clear();
+    tx.text = "a\xFF";
+    s.items.emplace_back(tx);
+    CHECK(code_of({s}) == code::kTextInvalid);
+    Sheet bad_page = make_sheet(PageFormat::A4);
+    bad_page.width_mm = 0.0;
+    CHECK(code_of({bad_page}) == code::kSheetInvalid);
+    PdfInfo in;
+    in.title = "\xC0\xAF";
+    CHECK(code_of({make_sheet(PageFormat::A4)}, in) == code::kTextInvalid);
+}
