@@ -29,8 +29,9 @@ Read first: `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `docs/STYLE_GUIDE.md`,
 - Output is a pure function of the input: no clock, locale, random numbers
   or thread dependence. The same figure gives the same bytes.
 - The library is MIT licensed. Use no code, data or fonts under a copyleft
-  licence (GPL, LGPL, AGPL, MPL and similar) or other terms
-  that would restrict users of the library.
+  licence (GPL, LGPL, AGPL, MPL and similar) or other terms that would
+  restrict users of the library. Permissive licences such as MIT, BSD and
+  Apache 2.0 are fine; keep their licence and notice texts.
 - A new dependency needs approval, a permissive licence that allows
   closed-source use, and a copy in `third_party/` with its licence and
   version.
