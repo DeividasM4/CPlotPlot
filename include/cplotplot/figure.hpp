@@ -16,6 +16,7 @@
 
 #include <cplotplot/colormap.hpp>
 #include <cplotplot/expected.hpp>
+#include <cplotplot/histogram.hpp>
 #include <cplotplot/image.hpp>
 #include <cplotplot/pdf.hpp>
 #include <cplotplot/sheet.hpp>
@@ -29,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cplotplot {
@@ -91,6 +93,50 @@ struct ColorbarOptions {
     std::vector<std::string> tick_labels{};
 };
 
+/// Options of Axes::bar() and barh().
+struct BarOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the next of the theme.
+    /// Share of the space from one position to the next that the bars there
+    /// fill together, above 0 up to 1. With several series the largest
+    /// counts.
+    double width{0.8};
+    /// Put the bars on those of the series before instead of beside them;
+    /// negative values go below zero, on the negative ones.
+    bool stacked{false};
+    double opacity{1.0};  ///< 0 to 1.
+};
+
+/// How a histogram is drawn.
+enum class HistStyle : std::uint8_t {
+    Filled,  ///< Bars that touch but for a thin gap.
+    Step,    ///< Only the outline, for several on top of each other.
+};
+
+/// Options of Axes::hist().
+struct HistOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the next of the theme.
+    /// The bins. Histograms of a panel without a range or edges of their
+    /// own share the range of all their values, and the automatic number.
+    Bins bins{};
+    /// Scale the bars so that their area is 1; else they show counts.
+    bool density{false};
+    HistStyle style{HistStyle::Filled};  ///< Bars or outline.
+    /// 0 to 1. Default: 1, or 0.6 with several filled ones in the panel.
+    std::optional<double> opacity{};
+};
+
+/// Options of Axes::axvline() and axhline().
+struct LineOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the theme's muted colour.
+    std::optional<double> line_width_pt{};  ///< Default: the theme's.
+    Dash dash{};                            ///< Solid by default.
+    double opacity{1.0};                    ///< 0 to 1.
+    std::string text{};  ///< Written beside the line, inside the axes.
+};
+
 /// One line of a legend written by hand.
 struct LegendEntry {
     std::string label{};           ///< The text.
@@ -100,6 +146,7 @@ struct LegendEntry {
     Marker marker{Marker::None};             ///< Drawn in the middle.
     std::optional<double> marker_size_pt{};  ///< Default: the theme's.
     bool line{true};                         ///< False: only the marker.
+    bool patch{false};  ///< A filled rectangle instead of line and marker.
 };
 
 /// Where a legend goes inside the axes.
@@ -108,12 +155,15 @@ enum class Loc : std::uint8_t {
     UpperRight, UpperLeft, LowerLeft, LowerRight, CenterRight, CenterLeft,
     UpperCenter, LowerCenter, Center,
     OutsideRight,  ///< Beside the axes, which get narrower for it.
+    OutsideBelow,  ///< Below the axes, which get lower for it.
 };
 
 /// Options of Axes::legend().
 struct LegendOptions {
     Loc loc{Loc::Best};  ///< Place inside the axes.
-    int columns{1};      ///< Number of columns, filled top to bottom.
+    /// Number of columns, filled top to bottom. 0: one, or below the axes
+    /// as many as fit.
+    int columns{0};
     double marker_scale{1.0};  ///< Marker size relative to the plot.
     /// Entries written by hand; empty: every series with a label.
     std::vector<LegendEntry> entries{};
@@ -178,6 +228,52 @@ public:
     /// @param options Label and ticks.
     void colorbar(const ColorbarOptions& options = {});
 
+    /// Draw upright bars from zero, one for each name. Bars of further
+    /// calls stand beside the first ones, or on them with `stacked`; they
+    /// need the same names. Bars lie below lines and points. The limits
+    /// end at zero when no value lies on its other side. A value that is
+    /// not finite has no bar.
+    /// @param names   Texts below the bars; the first is at x = 0, the next
+    ///                at 1, and so on.
+    /// @param values  Where the bars end, as many as @p names.
+    /// @param options Look and label.
+    void bar(const std::vector<std::string>& names,
+             std::span<const double> values, const BarOptions& options = {});
+    /// Draw upright bars at numbers on the x axis.
+    /// @param x       Middle of the bars at each position; the same for
+    ///                all calls in a panel.
+    /// @param values  Where the bars end, as many as @p x.
+    /// @param options Look and label.
+    void bar(std::span<const double> x, std::span<const double> values,
+             const BarOptions& options = {});
+    /// Draw bars from left to right, the first name at the top; see bar().
+    /// @param names   Texts beside the bars; the first is at y = 0.
+    /// @param values  Where the bars end, as many as @p names.
+    /// @param options Look and label.
+    void barh(const std::vector<std::string>& names,
+              std::span<const double> values, const BarOptions& options = {});
+    /// Draw bars from left to right at numbers on the y axis, which runs up
+    /// as usual.
+    /// @param y       Middle of the bars at each position.
+    /// @param values  Where the bars end, as many as @p y.
+    /// @param options Look and label.
+    void barh(std::span<const double> y, std::span<const double> values,
+              const BarOptions& options = {});
+    /// Count values in bins and draw the counts; see histogram(), which
+    /// returns the numbers.
+    /// @param values  The values; those that are not finite are left out.
+    /// @param options Bins, look and label.
+    void hist(std::span<const double> values,
+              const HistOptions& options = {});
+    /// Draw a line from the bottom to the top of the panel.
+    /// @param x       Its place, finite. The limits include it.
+    /// @param options Look, label and text.
+    void axvline(double x, const LineOptions& options = {});
+    /// Draw a line from the left to the right of the panel.
+    /// @param y       Its place, finite. The limits include it.
+    /// @param options Look, label and text.
+    void axhline(double y, const LineOptions& options = {});
+
     /// Set the limits of the x axis; first > last turns it round.
     /// @param first Value at the left edge.
     /// @param last  Value at the right edge.
@@ -226,6 +322,89 @@ private:
     struct Data;
     Axes();
     std::unique_ptr<Data> data_;
+};
+
+/// Where the angle 0 points on the page.
+enum class ThetaZero : std::uint8_t {
+    East,   ///< To the right.
+    North,  ///< Up.
+    West,   ///< To the left.
+    South,  ///< Down.
+};
+
+/// Which way angles grow.
+enum class ThetaDirection : std::uint8_t {
+    CounterClockwise,  ///< As in mathematics.
+    Clockwise,         ///< As on a compass.
+};
+
+struct PolarPlot;
+
+/// A round panel for values over an angle. Made by Figure::polar(); the
+/// reference stays valid as long as the figure, also when the figure is
+/// moved. Angles of data are in radians, those of ticks in degrees.
+class PolarAxes {
+public:
+    PolarAxes(const PolarAxes&) = delete;
+    PolarAxes& operator=(const PolarAxes&) = delete;
+    ~PolarAxes();
+
+    /// Draw a line through points, straight from one to the next. A point
+    /// that is not finite breaks it; radii below the centre's value are
+    /// drawn at the centre.
+    /// @param theta   Angles [rad].
+    /// @param r       Radii, as many as @p theta.
+    /// @param options Look and label.
+    void plot(std::span<const double> theta, std::span<const double> r,
+              const PlotOptions& options = {});
+    /// Draw single points. One that is not finite or outside the limits is
+    /// left out.
+    /// @param theta   Angles [rad].
+    /// @param r       Radii, as many as @p theta.
+    /// @param options Look and label.
+    void scatter(std::span<const double> theta, std::span<const double> r,
+                 const ScatterOptions& options = {});
+
+    /// Set the limits of the radius. Default: from 0, or a round value
+    /// below the data when some are negative, to a round value above them.
+    /// @param centre Value at the centre.
+    /// @param edge   Value at the outer circle.
+    void set_rlim(double centre, double edge);
+    /// Place the rings yourself.
+    /// @param values Their radii; those outside the limits are not drawn.
+    /// @param labels Their texts, as many as values; empty: the numbers.
+    void set_rticks(std::vector<double> values,
+                    std::vector<std::string> labels = {});
+    /// Where the numbers of the rings stand. Default: between two angles
+    /// with a label, where they cover least data.
+    /// @param angle The angle [degrees].
+    void set_rlabel_position_deg(double angle);
+    /// Draw the numbers of the rings over the data or behind them.
+    /// @param above Default: true.
+    void set_rlabels_above(bool above);
+    /// Place the lines from the centre and their labels yourself. Default:
+    /// every 45 degrees.
+    /// @param angles The angles [degrees].
+    /// @param labels Their texts, as many as angles; empty: the numbers.
+    void set_thetaticks_deg(std::vector<double> angles,
+                            std::vector<std::string> labels = {});
+    /// Where the angle 0 points. @param zero The side; default: East.
+    void set_theta_zero(ThetaZero zero);
+    /// Which way angles grow. @param direction Default: CounterClockwise.
+    void set_theta_direction(ThetaDirection direction);
+    /// Title above the panel. @param text One line of text.
+    void set_title(std::string text);
+    /// Show or hide the rings and lines. @param visible Default: true.
+    void grid(bool visible);
+    /// Add a legend; Loc::Best is below the panel.
+    /// @param options Place, columns, entries.
+    void legend(const LegendOptions& options = {});
+
+private:
+    friend class Figure;
+    friend struct FigureLayout;
+    PolarAxes();
+    std::unique_ptr<PolarPlot> plot_;
 };
 
 /// The panels made by Figure::subplots(). A small handle: copy it freely,
@@ -339,6 +518,18 @@ public:
     /// @param options Panels to share axes with.
     /// @return The panel.
     Axes& subplot(const Cell& cell, const SubplotOptions& options = {});
+    /// The polar panel at a place in a grid of equal panels; made on the
+    /// first call. Polar and other panels share the grid of the figure.
+    /// @param rows    Rows of the grid.
+    /// @param columns Columns of the grid.
+    /// @param index   Place, row by row from the top left, from 0.
+    /// @return The panel.
+    PolarAxes& polar(int rows, int columns, int index);
+    /// The polar panel in cells of the grid set by gridspec(); made on the
+    /// first call.
+    /// @param cell The place.
+    /// @return The panel.
+    PolarAxes& polar(const Cell& cell);
     /// Write results into a free cell of the grid.
     /// @param cell   The place.
     /// @param values Names and values, from the top.
@@ -391,6 +582,7 @@ public:
 private:
     friend struct FigureLayout;
     struct Data;
+    Cell place(int rows, int columns, int index);
     std::unique_ptr<Data> data_;
 };
 

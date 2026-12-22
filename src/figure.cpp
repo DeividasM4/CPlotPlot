@@ -20,6 +20,66 @@ std::vector<double> copy(std::span<const double> v) {
     return {v.begin(), v.end()};
 }
 
+Series curve(std::span<const double> x, std::span<const double> y,
+             const PlotOptions& o) {
+    Series s;
+    s.x = copy(x);
+    s.y = copy(y);
+    s.label = o.label;
+    s.color = o.color;
+    s.line_width_pt = o.line_width_pt;
+    s.dash = o.dash;
+    s.marker = o.marker;
+    s.marker_size_pt = o.marker_size_pt;
+    s.opacity = o.opacity;
+    return s;
+}
+
+Series points(std::span<const double> x, std::span<const double> y,
+              const ScatterOptions& o) {
+    Series s;
+    s.x = copy(x);
+    s.y = copy(y);
+    s.label = o.label;
+    s.color = o.color;
+    s.marker = o.marker;
+    s.marker_size_pt = o.marker_size_pt;
+    s.opacity = o.opacity;
+    s.line = false;
+    return s;
+}
+
+Series bars(std::span<const double> at, const std::vector<std::string>& names,
+            std::span<const double> values, const BarOptions& o,
+            bool horizontal) {
+    Series s;
+    s.kind = SeriesKind::Bars;
+    s.x = copy(at);
+    s.names = names;
+    s.y = copy(values);
+    s.label = o.label;
+    s.color = o.color;
+    s.width = o.width;
+    s.stacked = o.stacked;
+    s.opacity = o.opacity;
+    s.horizontal = horizontal;
+    return s;
+}
+
+Series rule(double at, const LineOptions& o, bool horizontal) {
+    Series s;
+    s.kind = SeriesKind::Rule;
+    (horizontal ? s.y : s.x).push_back(at);
+    s.label = o.label;
+    s.color = o.color;
+    s.line_width_pt = o.line_width_pt;
+    s.dash = o.dash;
+    s.opacity = o.opacity;
+    s.text = o.text;
+    s.horizontal = horizontal;
+    return s;
+}
+
 /// The path as UTF-8 for a message.
 std::string name(const std::filesystem::path& p) {
     const std::u8string s = p.u8string();
@@ -52,15 +112,50 @@ Axes::~Axes() = default;
 
 void Axes::plot(std::span<const double> x, std::span<const double> y,
                 const PlotOptions& o) {
-    data_->series.push_back({copy(x), copy(y), o.label, o.color,
-                             o.line_width_pt, o.dash, o.marker,
-                             o.marker_size_pt, o.opacity, true});
+    data_->series.push_back(curve(x, y, o));
 }
 
 void Axes::scatter(std::span<const double> x, std::span<const double> y,
                    const ScatterOptions& o) {
-    data_->series.push_back({copy(x), copy(y), o.label, o.color, {}, {},
-                             o.marker, o.marker_size_pt, o.opacity, false});
+    data_->series.push_back(points(x, y, o));
+}
+
+void Axes::bar(const std::vector<std::string>& names,
+               std::span<const double> values, const BarOptions& o) {
+    data_->series.push_back(bars({}, names, values, o, false));
+}
+void Axes::bar(std::span<const double> x, std::span<const double> values,
+               const BarOptions& o) {
+    data_->series.push_back(bars(x, {}, values, o, false));
+}
+void Axes::barh(const std::vector<std::string>& names,
+                std::span<const double> values, const BarOptions& o) {
+    data_->series.push_back(bars({}, names, values, o, true));
+}
+void Axes::barh(std::span<const double> y, std::span<const double> values,
+                const BarOptions& o) {
+    data_->series.push_back(bars(y, {}, values, o, true));
+}
+
+void Axes::hist(std::span<const double> values, const HistOptions& o) {
+    Series s;
+    s.kind = SeriesKind::Histogram;
+    s.y = copy(values);
+    s.label = o.label;
+    s.color = o.color;
+    s.bins = o.bins;
+    s.density = o.density;
+    s.outline = o.style == HistStyle::Step;
+    s.opacity = o.opacity.value_or(1.0);
+    s.own_opacity = o.opacity.has_value();
+    data_->series.push_back(std::move(s));
+}
+
+void Axes::axvline(double x, const LineOptions& o) {
+    data_->series.push_back(rule(x, o, false));
+}
+void Axes::axhline(double y, const LineOptions& o) {
+    data_->series.push_back(rule(y, o, true));
 }
 
 void Axes::imshow(std::span<const double> values, int rows, int columns,
@@ -97,6 +192,48 @@ void Axes::set_aspect(Aspect aspect) { data_->aspect = aspect; }
 void Axes::grid(bool visible) { data_->grid = visible; }
 void Axes::legend(const LegendOptions& options) { data_->legend = options; }
 
+PolarAxes::PolarAxes() : plot_(std::make_unique<PolarPlot>()) {}
+PolarAxes::~PolarAxes() = default;
+
+void PolarAxes::plot(std::span<const double> theta, std::span<const double> r,
+                     const PlotOptions& o) {
+    plot_->series.push_back(curve(theta, r, o));
+}
+void PolarAxes::scatter(std::span<const double> theta,
+                        std::span<const double> r, const ScatterOptions& o) {
+    plot_->series.push_back(points(theta, r, o));
+}
+void PolarAxes::set_rlim(double centre, double edge) {
+    plot_->r.limits.emplace(centre, edge);
+}
+void PolarAxes::set_rticks(std::vector<double> values,
+                           std::vector<std::string> labels) {
+    plot_->r.ticks = std::move(values);
+    plot_->r.tick_labels = std::move(labels);
+}
+void PolarAxes::set_rlabel_position_deg(double angle) {
+    plot_->number_angle = angle;
+}
+void PolarAxes::set_rlabels_above(bool above) {
+    plot_->numbers_above = above;
+}
+void PolarAxes::set_thetaticks_deg(std::vector<double> angles,
+                                   std::vector<std::string> labels) {
+    plot_->angles = std::move(angles);
+    plot_->angle_labels = std::move(labels);
+}
+void PolarAxes::set_theta_zero(ThetaZero zero) { plot_->zero = zero; }
+void PolarAxes::set_theta_direction(ThetaDirection direction) {
+    plot_->direction = direction;
+}
+void PolarAxes::set_title(std::string text) {
+    plot_->title = std::move(text);
+}
+void PolarAxes::grid(bool visible) { plot_->grid = visible; }
+void PolarAxes::legend(const LegendOptions& options) {
+    plot_->legend = options;
+}
+
 Figure::Figure(FigureOptions options) : data_(std::make_unique<Data>()) {
     data_->options = std::move(options);
 }
@@ -130,7 +267,7 @@ Axes& Figure::subplot(const Cell& cell, const SubplotOptions& options) {
     return *found;
 }
 
-Axes& Figure::subplot(int rows, int columns, int index) {
+Cell Figure::place(int rows, int columns, int index) {
     if (data_->rows == 0) {
         data_->rows = rows;
         data_->columns = columns;
@@ -138,9 +275,26 @@ Axes& Figure::subplot(int rows, int columns, int index) {
     if (rows != data_->rows || columns != data_->columns || rows < 1 ||
         columns < 1 || index < 0 || index >= rows * columns) {
         data_->bad_grid = true;
-        return subplot(Cell{.row = -1, .column = index});
+        return {.row = -1, .column = index};
     }
-    return subplot(Cell{.row = index / columns, .column = index % columns});
+    return {.row = index / columns, .column = index % columns};
+}
+
+Axes& Figure::subplot(int rows, int columns, int index) {
+    return subplot(place(rows, columns, index));
+}
+
+PolarAxes& Figure::polar(int rows, int columns, int index) {
+    return polar(place(rows, columns, index));
+}
+
+PolarAxes& Figure::polar(const Cell& cell) {
+    for (const auto& a : data_->polar) {
+        if (a->plot_->cell == cell) return *a;
+    }
+    data_->polar.push_back(std::unique_ptr<PolarAxes>(new PolarAxes));
+    data_->polar.back()->plot_->cell = cell;
+    return *data_->polar.back();
 }
 
 void Figure::readout(const Cell& cell, std::vector<Readout> values) {

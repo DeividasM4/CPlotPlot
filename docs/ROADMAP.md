@@ -34,8 +34,9 @@ legends.
 matplotlib version and the owner prefers or accepts the new ones: a spot
 diagram, an MTF plot, a POP image.
 
-## 3. More 2D
-Bar (grouped, stacked, horizontal), histogram, polar axes.
+## 3. More 2D (done 2026-12-22, tested on Linux and Windows)
+Bar (grouped, stacked, horizontal), histogram, polar axes; lines across a
+panel and legends below it.
 
 **Done when** histogram counts match an independent count, including values
 on the bin edges, and polar labels do not collide at small sizes.

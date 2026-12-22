@@ -30,9 +30,11 @@ cplotplot_embed_font(DejaVuSans-Bold kDejaVuSansBoldTtf
     e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724)
 
 add_library(cplotplot STATIC
-    src/base.cpp src/colormap.cpp src/curve.cpp src/deflate.cpp
-    src/figure.cpp src/font.cpp src/font_subset.cpp src/glyph_outline.cpp
-    src/layout.cpp src/pdf.cpp src/png.cpp src/raster.cpp src/sheet.cpp
+    src/bars.cpp src/base.cpp src/colormap.cpp src/curve.cpp
+    src/deflate.cpp src/figure.cpp src/font.cpp src/font_subset.cpp
+    src/glyph_outline.cpp src/histogram.cpp
+    src/layout.cpp src/pdf.cpp src/png.cpp src/polar.cpp
+    src/raster.cpp src/sheet.cpp
     src/show.cpp src/stored_image.cpp src/svg.cpp src/theme.cpp
     src/ticks.cpp src/writer_common.cpp ${_font_cpp})
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)
