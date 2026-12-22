@@ -7,7 +7,7 @@ CI and on Windows by the owner.
 - [x] SVG and PDF writers, font reader and tests, independent of Akymon
 - [x] CMake build and documents
 - [x] CI green on Linux
-- [ ] Tests pass on the owner's Windows machine
+- [x] Tests pass on the owner's Windows machine
 
 ## 1. First figures
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.
@@ -24,8 +24,9 @@ Figure and Axes, layout, themes, line and scatter, SVG and PNG.
   one point, no data.
 
 ## 2. Akymon's figures
-PDF with colour, images, compression and font subsets; `imshow` with a colour
-bar; subplots and gridspec; full legends; equal aspect and shared axes.
+PDF with colour, images, compression and font subsets (subsets are done);
+`imshow` with a colour bar; subplots and gridspec; full legends; equal
+aspect and shared axes.
 
 **Done when** three Akymon exports are reproduced side by side with today's
 matplotlib version and the owner prefers or accepts the new ones: a spot
