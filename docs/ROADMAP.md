@@ -1,11 +1,13 @@
 # Roadmap
 
-Each milestone ends with its "done" list checked on Windows and Linux.
+Each milestone ends with its "done" list checked on Linux by
+CI and on Windows by the owner.
 
 ## 0. Base (this branch)
 - [x] SVG and PDF writers, font reader and tests, independent of Akymon
 - [x] CMake build and documents
-- [x] CI green on Windows and Linux
+- [x] CI green on Linux
+- [ ] Tests pass on the owner's Windows machine
 
 ## 1. First figures
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.

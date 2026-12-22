@@ -15,7 +15,9 @@ Read first: `docs/SPEC.md`, `docs/ARCHITECTURE.md`, `docs/STYLE_GUIDE.md`,
    owner's approval. Add one line to `docs/DECISIONS.md` for each decision.
 4. Show pictures. Every change to how figures look comes with a rendered
    before and after.
-5. Report what failed or was not tested as plainly as what works.
+5. CI covers Linux only. At the end of a milestone, give the owner the
+   PowerShell commands to test on Windows.
+6. Report what failed or was not tested as plainly as what works.
 
 ## Code
 - C++20, no compiler extensions; Windows (MSVC) and Linux (GCC, Clang).

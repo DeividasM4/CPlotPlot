@@ -10,6 +10,7 @@
 | D-4 | 2026-12-22 | matplotlib-like names with option structs | Familiar, and checked by the compiler |
 | D-5 | 2026-12-22 | Themes from the first milestone, with a default better than matplotlib's | The bare look was a reason to start the library |
 | D-6 | 2026-12-22 | `show()` opens a temporary file in the system viewer; apps use the in-memory image | No window code in the library |
+| D-7 | 2026-12-22 | CI runs on Linux only; the owner tests Windows locally | As in Akymon |
 
 ## Open (recommendation first)
 
