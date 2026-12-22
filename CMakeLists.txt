@@ -21,7 +21,7 @@ add_custom_command(
     VERBATIM)
 
 add_library(cplotplot STATIC
-    src/base.cpp src/font.cpp src/pdf.cpp src/sheet.cpp src/svg.cpp
+    src/base.cpp src/colormap.cpp src/font.cpp src/pdf.cpp src/sheet.cpp src/svg.cpp
     src/writer_common.cpp "${_font_cpp}")
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)
 target_compile_features(cplotplot PUBLIC cxx_std_20)

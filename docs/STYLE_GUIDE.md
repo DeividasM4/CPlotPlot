@@ -55,7 +55,7 @@ cross-sections sharing its axes, and a read-out in the free corner.
 - Checked: neighbours stay distinct with red-green and blue-yellow colour
   blindness, and every colour has at least 3 : 1 contrast with the
   background.
-- Colour maps: `viridis` by default, a diverging map for signed data, a
-  cyclic one for phase. `turbo` is available for beam images, where it shows
-  faint rings better; its colours are not evenly spaced.
+- Colour maps: `viridis` by default, `balance` (diverging) for signed data,
+  `romaO` (cyclic) for phase. `turbo` is available for beam images, where it
+  shows faint rings better; its colours are not evenly spaced.
 - Text has at least 4.5 : 1 contrast with its background.

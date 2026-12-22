@@ -3,8 +3,18 @@
 | Part | Version | Licence | Used for |
 |---|---|---|---|
 | `dejavu/DejaVuSans.ttf` | 2.37, unmodified | Bitstream Vera and Arev licences, `dejavu/LICENSE` | Compiled into the library; embedded in PDFs |
+| `colormaps/viridis.txt` | [BIDS/colormap](https://github.com/BIDS/colormap), `colormaps.py` | CC0, `colormaps/LICENSE-viridis.txt` | Compiled into the library |
+| `colormaps/turbo.txt` | As in matplotlib 3.11.2; by Google, 2019 | Apache 2.0, `colormaps/LICENSE-turbo.txt` | Compiled into the library |
+| `colormaps/balance.txt` | cmocean 4.0.3, unmodified | MIT, `colormaps/LICENSE-balance.txt` | Compiled into the library |
+| `colormaps/romaO.txt` | cmcrameri 2.0.2 (Scientific colour maps 9.0), unmodified | MIT, `colormaps/LICENSE-romaO.txt` | Compiled into the library |
 | `doctest/` | see `doctest/VERSION.txt` | MIT, `doctest/LICENSE.txt` | Tests only |
 
 The DejaVu licence must accompany every copy of the font. The font may be
 sold only as part of a larger package, and a modified font needs another
 name. A program that ships CPlotPlot therefore ships `dejavu/LICENSE` too.
+
+The colour tables hold red, green and blue from 0 to 1. The library stores
+them rounded to 8 bits (`src/colormap_tables.hpp`). Turbo is
+"Copyright 2019 Google LLC", SPDX-License-Identifier: Apache-2.0. A program
+that ships CPlotPlot also ships the licence files of `turbo`, `balance` and
+`romaO`; `viridis` has no conditions.
