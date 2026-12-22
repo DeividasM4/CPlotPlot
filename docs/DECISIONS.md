@@ -37,6 +37,8 @@
 | D-31 | 2026-12-22 | Bins follow from the data (numpy's `auto`, at most 200), histograms of a panel share them, whole numbers get whole widths | Ten bins hide the shape; different bins cannot be compared |
 | D-32 | 2026-12-22 | `histogram()` is a function of its own and reports what it left out | The numbers are useful without a figure |
 | D-33 | 2026-12-22 | `axvline()` and `axhline()` with a text beside the line; `Loc::OutsideBelow` for legends | The reference figures need them |
+| D-34 | 2026-12-22 | Round panels are a class of their own, `PolarAxes`; data in radians, ticks in degrees | What a round panel cannot do does not compile |
+| D-35 | 2026-12-22 | The outer circle of a polar plot is a round value. The owner approved the plan and still judges the picture | The reference has two circles close together |
 
 ## Open (recommendation first)
 

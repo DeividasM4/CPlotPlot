@@ -33,7 +33,8 @@ add_library(cplotplot STATIC
     src/bars.cpp src/base.cpp src/colormap.cpp src/curve.cpp
     src/deflate.cpp src/figure.cpp src/font.cpp src/font_subset.cpp
     src/glyph_outline.cpp src/histogram.cpp
-    src/layout.cpp src/pdf.cpp src/png.cpp src/raster.cpp src/sheet.cpp
+    src/layout.cpp src/pdf.cpp src/png.cpp src/polar.cpp
+    src/raster.cpp src/sheet.cpp
     src/show.cpp src/stored_image.cpp src/svg.cpp src/theme.cpp
     src/ticks.cpp src/writer_common.cpp ${_font_cpp})
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)

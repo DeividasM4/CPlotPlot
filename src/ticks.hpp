@@ -3,7 +3,6 @@
 /// Where the ticks of an axis go and what is written at them. Not
 /// installed.
 
-#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -30,6 +29,19 @@ struct Ticks {
 /// @param intervals Largest number of steps that would fill the range.
 /// @return The ticks inside the limits.
 [[nodiscard]] Ticks linear_ticks(double low, double high, int intervals);
+
+/// A range widened to multiples of a step between ticks.
+struct Outward {
+    double low{0.0}, high{0.0};
+    int steps{0};  ///< Number of steps between them; 0: out of range.
+};
+
+/// The closest multiples of the step of linear_ticks() outside a range.
+/// @param low       Lower end (finite).
+/// @param high      Upper end, > low.
+/// @param intervals Largest number of steps that would fill the range.
+/// @return The multiple at or below @p low and that at or above @p high.
+[[nodiscard]] Outward outward(double low, double high, int intervals);
 
 /// Ticks for a log axis: powers of ten, with 2 .. 9 between them as minor
 /// ticks; 1, 2, 5 steps when the range holds fewer than two powers.

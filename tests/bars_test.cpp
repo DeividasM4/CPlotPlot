@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <random>
+#include <utility>
 
 namespace {
 
@@ -231,7 +232,7 @@ TEST_CASE("histogram: a value on an edge belongs to the bin above it") {
     // The decimals are the doubles closest to the edges 0.1, 0.2, ...
     const Values edge{0.0, 0.1, 0.2, 0.3, 0.4, 0.5,
                       0.6, 0.7, 0.8, 0.9, 1.0};
-    const Bins ten{.count = 10, .range = {{0.0, 1.0}}};
+    const Bins ten{.count = 10, .range = std::pair{0.0, 1.0}};
     const auto on = histogram(edge, ten);
     REQUIRE(on);
     CHECK(on->edges == edge);
@@ -328,7 +329,7 @@ TEST_CASE("histogram: bins that cannot be used") {
           Bins{.edges = {1.0, 1.0}}, Bins{.edges = {0.0, kNan}},
           Bins{.edges = {0.0, kNan, 1.0}},
           Bins{.count = 3, .edges = {0.0, 1.0}},
-          Bins{.range = {{1.0, 0.0}}}, Bins{.range = {{0.0, kNan}}}}) {
+          Bins{.range = std::pair{1.0, 0.0}}, Bins{.range = std::pair{0.0, kNan}}}) {
         const auto h = histogram(v, bad);
         REQUIRE_FALSE(h);
         CHECK(h.error().code == code::kBinsInvalid);

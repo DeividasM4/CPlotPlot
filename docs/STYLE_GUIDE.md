@@ -36,6 +36,11 @@ matplotlib, the script, and the two style files with every colour and size.
   goes with colour where curves or points overlap.
 - Legend inside where it covers least data, on a nearly opaque background
   without a border; below the figure when several panels share it.
+- Bars that stand together fill 0.8 of the space and have a thin gap
+  between them. A line in the frame's colour marks zero when bars go both
+  ways. Names that do not fit are turned by 45°, then by 90°.
+- Polar plots: at most four rings, the outer circle at a round value, ring
+  numbers where they cover least data.
 - Read-outs: a small grey name above a large bold value.
 - Text never below 7 pt at the figure's final size.
 

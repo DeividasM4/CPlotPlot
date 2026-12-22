@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <string_view>
 
@@ -133,12 +134,19 @@ void write_labels(std::vector<std::int64_t> k, int e, Ticks& out) {
 
 double power_of_ten(int n) { return decimal(1, n); }
 
-Ticks linear_ticks(double low, double high, int intervals) {
-    Ticks out;
+namespace {
+
+/// A step between ticks: m x 10^e; m = 0: out of range.
+struct Step {
+    std::int64_t m{0};
+    int e{0};
+};
+
+Step nice_step(double low, double high, int intervals) {
     // Divided first, because the difference can be too large for a double.
     const double parts = std::max(intervals, 1);
     const double least = high / parts - low / parts;
-    if (!std::isfinite(least)) return ticks_at(std::array{0.0});
+    if (!std::isfinite(least)) return {};
     int e = static_cast<int>(std::floor(std::log10(least)));
     // Steps in tenths of the power, so that 2.5 is a whole number.
     std::int64_t m = 100;
@@ -149,8 +157,31 @@ Ticks linear_ticks(double low, double high, int intervals) {
         }
     }
     e -= 1;
+    if (!(decimal(m, e) > 0.0)) return {};
+    return {m, e};
+}
+
+}  // namespace
+
+Outward outward(double low, double high, int intervals) {
+    const auto [m, e] = nice_step(low, high, intervals);
+    if (m == 0) return {};
     const double step = decimal(m, e);
-    if (!(step > 0.0)) return ticks_at(std::array{0.0});  // out of range
+    // An end that is a multiple of the step but for rounding stays.
+    const double slack = 1e-9 * high - 1e-9 * low;
+    const double first = std::floor((low + slack) / step);
+    const double last = std::ceil((high - slack) / step);
+    if (!(std::abs(first) < 1e15 && std::abs(last) < 1e15)) return {};
+    const auto a = static_cast<std::int64_t>(first);
+    const auto b = static_cast<std::int64_t>(last);
+    return {decimal(a * m, e), decimal(b * m, e), static_cast<int>(b - a)};
+}
+
+Ticks linear_ticks(double low, double high, int intervals) {
+    Ticks out;
+    const auto [m, e] = nice_step(low, high, intervals);
+    if (m == 0) return ticks_at(std::array{0.0});
+    const double step = decimal(m, e);
     // A limit that is a multiple of the step but for rounding counts.
     const double slack = 1e-9 * high - 1e-9 * low;
     const auto first = static_cast<std::int64_t>(

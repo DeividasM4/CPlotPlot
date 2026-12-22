@@ -98,14 +98,19 @@ std::vector<Point> simplify(const std::vector<Point>& points,
     return out;
 }
 
-std::vector<Piece> cut(const std::vector<Point>& points, const Rect& area) {
+namespace {
+
+/// @param inside For two points: the part of the segment inside, as
+///               fractions of its length, or nothing.
+template <class Inside>
+std::vector<Piece> cut_to(const std::vector<Point>& points, Inside inside) {
     std::vector<Piece> out;
     double before = 0.0;
     bool open = false;
     for (std::size_t i = 0; i + 1 < points.size(); ++i) {
         const Point a = points[i], b = points[i + 1];
         const double len = length(a, b);
-        const auto t = inside(a, b, area);
+        const auto t = inside(a, b);
         if (!t) {
             open = false;
         } else {
@@ -119,6 +124,39 @@ std::vector<Piece> cut(const std::vector<Point>& points, const Rect& area) {
         before += len;
     }
     return out;
+}
+
+}  // namespace
+
+std::vector<Piece> cut(const std::vector<Point>& points, const Rect& area) {
+    return cut_to(points, [&area](Point a, Point b) {
+        return inside(a, b, area);
+    });
+}
+
+std::vector<Piece> cut_circle(const std::vector<Point>& points, Point centre,
+                              double radius) {
+    using Part = std::optional<std::pair<double, double>>;
+    return cut_to(points, [=](Point a, Point b) -> Part {
+        // |a + t (b - a) - centre| = radius
+        const Point d{b.x - a.x, b.y - a.y};
+        const Point o{a.x - centre.x, a.y - centre.y};
+        const double dd = d.x * d.x + d.y * d.y;
+        const double od = o.x * d.x + o.y * d.y;
+        const double oo = o.x * o.x + o.y * o.y - radius * radius;
+        if (!(dd > 0.0)) return oo <= 0.0 ? Part{{0.0, 1.0}} : Part{};
+        const double root = od * od - dd * oo;
+        if (!(root > 0.0)) return {};
+        const double s = std::sqrt(root);
+        // An end inside is kept as it is, without rounding.
+        const bool ends = (b.x - centre.x) * (b.x - centre.x) +
+                              (b.y - centre.y) * (b.y - centre.y) <=
+                          radius * radius;
+        const double t0 = oo <= 0.0 ? 0.0 : (-od - s) / dd;
+        const double t1 = ends ? 1.0 : (-od + s) / dd;
+        if (!(t0 < t1) || t0 >= 1.0 || t1 <= 0.0 || t0 < 0.0) return {};
+        return Part{{t0, std::min(t1, 1.0)}};
+    });
 }
 
 double length_inside(Point a, Point b, const Rect& area) {

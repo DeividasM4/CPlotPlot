@@ -29,7 +29,10 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
 | Files | What |
 |---|---|
 | `figure.hpp`, `style.hpp` | The plotting API and the themes; `cplotplot.hpp` includes everything |
-| `src/layout.*`, `src/ticks.*`, `src/curve.*` | Layout: margins, legends, tick values and labels, leaving out points that cannot be seen (private) |
+| `histogram.hpp` | Counting values in bins, also without a figure |
+| `src/layout.*`, `src/ticks.*`, `src/curve.*` | Layout: margins, tick values and labels, leaving out points that cannot be seen (private) |
+| `src/bars.*`, `src/polar.*` | Where bars stand; the layout of round panels (private) |
+| `src/drawing.hpp` | What all layouts share: text sizes, markers, legends (private) |
 | `sheet.hpp` | The display list: paths, images, one-line texts and repeated markers, with colour, opacity, dashes and clipping |
 | `font.hpp` | TrueType metrics reader, the built-in DejaVu Sans, UTF-8 checks |
 | `svg.hpp`, `pdf.hpp` | The two vector writers |
@@ -52,6 +55,12 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
   `Expected`. Adding data does not fail; a bad value is reported on save.
 - A point that is not finite breaks a line and is skipped in a scatter.
 - Units in names: `_mm`, `_pt`.
+- All bars of a panel have the same names or positions. Each `bar()` call
+  goes beside the last one, or on it with `.stacked`.
+- A value on the edge of two bins belongs to the upper one, on the last
+  edge to the last bin.
+- Renderers clip to rectangles only; the layout cuts polar curves at the
+  circle itself.
 - Panels form one grid per figure, with spans and size ratios. A panel that
   shares an axis with an equal-scaled one gets its exact width or height;
   the figure keeps its size, and what is left over becomes margin.

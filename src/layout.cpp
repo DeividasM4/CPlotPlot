@@ -8,6 +8,7 @@
 #include "curve.hpp"
 #include "drawing.hpp"
 #include "figure_data.hpp"
+#include "polar.hpp"
 #include "ticks.hpp"
 
 #include <algorithm>
@@ -1119,6 +1120,58 @@ Expected<void> check_text(const std::string& s, FontWeight weight,
     return unexpected(Error{r.error().code, where + ": " + r.error().message});
 }
 
+std::string series_name(const Series& s, std::size_t index,
+                        const std::string& panel) {
+    std::string name = panel + ", series " + std::to_string(index + 1);
+    if (!s.label.empty()) name += " (\"" + s.label + "\")";
+    return name;
+}
+
+/// What is the same for all kinds of series.
+Expected<void> check_series(const Series& s, std::size_t index,
+                            const std::string& panel) {
+    if (Expected<void> ok = check_text(
+            s.label, FontWeight::Regular,
+            panel + ", series " + std::to_string(index + 1)); !ok) {
+        return ok;
+    }
+    const std::string at = series_name(s, index, panel);
+    if (Expected<void> ok = check_text(s.text, FontWeight::Regular,
+                                       at); !ok) {
+        return ok;
+    }
+    for (const std::string& name : s.names) {
+        if (Expected<void> ok = check_text(name, FontWeight::Regular,
+                                           at); !ok) {
+            return ok;
+        }
+    }
+    if (s.kind == SeriesKind::Curve && s.x.size() != s.y.size()) {
+        return invalid(at + ": x has " + std::to_string(s.x.size()) +
+                       " values, y has " +
+                       std::to_string(s.y.size()));
+    }
+    if (!(s.opacity >= 0.0 && s.opacity <= 1.0)) {
+        return invalid(at + ": opacity must be between 0 and 1");
+    }
+    const double w = s.line_width_pt.value_or(1.0);
+    const double m = s.marker_size_pt.value_or(1.0);
+    if (!(w > 0.0) || !(m > 0.0) || !std::isfinite(w + m)) {
+        return invalid(at + ": line width and marker size must be "
+                            "> 0");
+    }
+    double sum = 0.0;
+    bool bad = s.dash.pattern.size() % 2 != 0;
+    for (const double d : s.dash.pattern) {
+        bad = bad || !(d >= 0.0) || !std::isfinite(d);
+        sum += d;
+    }
+    if (bad || (!s.dash.pattern.empty() && !(sum > 0.0))) {
+        return invalid(at + ": a dash needs pairs of lengths >= 0");
+    }
+    return {};
+}
+
 }  // namespace
 
 Expected<Sheet> FigureLayout::run(const Figure& figure) {
@@ -1150,6 +1203,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     }
     std::vector<Cell> cells;
     for (const auto& a : f.axes) cells.push_back(a->data_->cell);
+    for (const auto& a : f.polar) cells.push_back(a->plot_->cell);
     for (const auto& [cell, values] : f.readouts) cells.push_back(cell);
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const Cell& c = cells[i];
@@ -1196,10 +1250,10 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     }
 
     // 1. Check the input.
-    auto number = [&](const Axes::Data& a) {
+    auto number = [&](const auto& a) {
         return std::to_string(a.cell.row * f.columns + a.cell.column + 1);
     };
-    auto panel_name = [&](const Axes::Data& a) {
+    auto panel_name = [&](const auto& a) {
         std::string s = "panel " + number(a);
         if (!a.title.empty()) s += " (\"" + a.title + "\")";
         return s;
@@ -1271,22 +1325,10 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
         for (std::size_t i = 0; i < a.series.size(); ++i) {
             const Series& s = a.series[i];
-            std::string at = where + ", series " + std::to_string(i + 1);
-            if (Expected<void> ok = check_text(s.label, FontWeight::Regular,
-                                               at); !ok) {
+            if (Expected<void> ok = check_series(s, i, where); !ok) {
                 return unexpected(ok.error());
             }
-            if (!s.label.empty()) at += " (\"" + s.label + "\")";
-            if (Expected<void> ok = check_text(s.text, FontWeight::Regular,
-                                               at); !ok) {
-                return unexpected(ok.error());
-            }
-            for (const std::string& name : s.names) {
-                if (Expected<void> ok = check_text(name, FontWeight::Regular,
-                                                   at); !ok) {
-                    return unexpected(ok.error());
-                }
-            }
+            const std::string at = series_name(s, i, where);
             if (s.kind == SeriesKind::Rule &&
                 !std::isfinite(s.horizontal ? s.y[0] : s.x[0])) {
                 return invalid(at + ": the place of the line is not a finite "
@@ -1301,29 +1343,6 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                      Scale::Log) {
                     return invalid(at + ": stacked bars need a linear axis");
                 }
-            }
-            if (s.kind == SeriesKind::Curve && s.x.size() != s.y.size()) {
-                return invalid(at + ": x has " + std::to_string(s.x.size()) +
-                               " values, y has " +
-                               std::to_string(s.y.size()));
-            }
-            if (!(s.opacity >= 0.0 && s.opacity <= 1.0)) {
-                return invalid(at + ": opacity must be between 0 and 1");
-            }
-            const double w = s.line_width_pt.value_or(1.0);
-            const double m = s.marker_size_pt.value_or(1.0);
-            if (!(w > 0.0) || !(m > 0.0) || !std::isfinite(w + m)) {
-                return invalid(at + ": line width and marker size must be "
-                                    "> 0");
-            }
-            double sum = 0.0;
-            bool bad = s.dash.pattern.size() % 2 != 0;
-            for (const double d : s.dash.pattern) {
-                bad = bad || !(d >= 0.0) || !std::isfinite(d);
-                sum += d;
-            }
-            if (bad || (!s.dash.pattern.empty() && !(sum > 0.0))) {
-                return invalid(at + ": a dash needs pairs of lengths >= 0");
             }
         }
         for (std::size_t i = 0; i < a.images.size(); ++i) {
@@ -1402,6 +1421,40 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             }
         }
     }
+    for (const auto& axes : f.polar) {
+        const PolarPlot& a = *axes->plot_;
+        const std::string where = panel_name(a);
+        std::vector<std::tuple<const std::string*, FontWeight, const char*>>
+            all{{&a.title, FontWeight::Bold, ", title"}};
+        for (const std::string& t : a.r.tick_labels) {
+            all.emplace_back(&t, FontWeight::Regular, ", radius");
+        }
+        for (const std::string& t : a.angle_labels) {
+            all.emplace_back(&t, FontWeight::Regular, ", angle");
+        }
+        if (a.legend) {
+            all.emplace_back(&a.legend->title, FontWeight::Bold,
+                             ", legend title");
+        }
+        for (const auto& [text, weight, name] : all) {
+            if (Expected<void> ok = check_text(
+                    *text, weight, "panel " + number(a) + name); !ok) {
+                return unexpected(ok.error());
+            }
+        }
+        for (std::size_t i = 0; i < a.series.size(); ++i) {
+            if (Expected<void> ok = check_series(a.series[i], i, where);
+                !ok) {
+                return unexpected(ok.error());
+            }
+        }
+        if (a.legend) {
+            if (Expected<void> ok = check_entries(a.legend->entries, where);
+                !ok) {
+                return unexpected(ok.error());
+            }
+        }
+    }
     if (f.legend) {
         if (Expected<void> ok = check_entries(f.legend->entries, "figure");
             !ok) {
@@ -1434,11 +1487,12 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 }) > 1;
             const double opacity =
                 !s.own_opacity && !s.outline && filled_too ? 0.6 : s.opacity;
-            const Color c =
-                s.color                        ? *s.color
-                : s.kind == SeriesKind::Rule   ? theme.muted
-                                               : theme.cycle[next++ %
-                                                             theme.cycle.size()];
+            Color c = theme.muted;
+            if (s.color) {
+                c = *s.color;
+            } else if (s.kind != SeriesKind::Rule) {
+                c = theme.cycle[next++ % theme.cycle.size()];
+            }
             panels[i].colors.push_back(with_opacity(c, opacity));
         }
         auto bars = place_bars(a.series);
@@ -1623,6 +1677,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
     }
 
+    std::vector<PolarLayout> polar;
+    for (const auto& axes : f.polar) {
+        polar.emplace_back(*axes->plot_, lay);
+        if (Expected<void> ok = polar.back().check(); !ok) {
+            return invalid(panel_name(*axes->plot_) + ": " +
+                           ok.error().message);
+        }
+    }
+
     // 3. The legend below the panels takes its height from the page.
     const double edge = theme.edge_pad_pt * kMmPerPt;
     LegendBox below;
@@ -1633,6 +1696,10 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         if (entries.empty()) {
             for (std::size_t i = 0; i < n; ++i) {
                 lay.from_series(f.axes[i]->data_->series, panels[i].colors,
+                                f.legend->marker_scale, entries);
+            }
+            for (std::size_t i = 0; i < polar.size(); ++i) {
+                lay.from_series(f.polar[i]->plot_->series, polar[i].colors(),
                                 f.legend->marker_scale, entries);
             }
         }
@@ -1675,11 +1742,14 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     for (std::size_t i = 0; i < n; ++i) {
         panels[i].box = cell_box(f.axes[i]->data_->cell);
     }
+    for (std::size_t i = 0; i < polar.size(); ++i) {
+        (void)polar[i].place(cell_box(f.polar[i]->plot_->cell));
+    }
     std::vector<Rect> readout_boxes;
     for (const auto& [cell, values] : f.readouts) {
         readout_boxes.push_back(cell_box(cell));
     }
-    const bool empty = n == 0 && f.readouts.empty();
+    const bool empty = n == 0 && polar.empty() && f.readouts.empty();
     for (int round = 0; round < 5 && !empty; ++round) {
         for (Tracks* t : {&columns, &rows}) {
             std::ranges::fill(t->before, 0.0);
@@ -1709,6 +1779,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                p.margins.right);
             rows.need_before(a.cell.row, p.margins.top);
             rows.need_after(a.cell.row, a.cell.row_span, p.margins.bottom);
+        }
+        for (std::size_t i = 0; i < polar.size(); ++i) {
+            if (round < 4) polar[i].make_ticks();
+            const Margins m = polar[i].measure();
+            const Cell& c = f.polar[i]->plot_->cell;
+            columns.need_before(c.column, m.left);
+            columns.need_after(c.column, c.column_span, m.right);
+            rows.need_before(c.row, m.top);
+            rows.need_after(c.row, c.row_span, m.bottom);
         }
         for (std::size_t i = 0; i < f.readouts.size(); ++i) {
             const auto& [cell, values] = f.readouts[i];
@@ -1784,6 +1863,11 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             }
             p.box = b;
         }
+        for (std::size_t i = 0; i < polar.size(); ++i) {
+            if (!polar[i].place(cell_box(f.polar[i]->plot_->cell))) {
+                return too_small;
+            }
+        }
         for (std::size_t i = 0; i < f.readouts.size(); ++i) {
             readout_boxes[i] = cell_box(f.readouts[i].first);
         }
@@ -1813,6 +1897,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
         if (a.legend) lay.draw_panel_legend(p, a.series, *a.legend);
     }
+    for (PolarLayout& p : polar) p.draw();
     for (std::size_t i = 0; i < f.readouts.size(); ++i) {
         const Rect& b = readout_boxes[i];
         lay.draw_readout(f.readouts[i].second, {b.x, b.y + b.height});

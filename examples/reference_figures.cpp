@@ -1,7 +1,8 @@
 /// @file
 /// The reference figures of docs/style/ that the library can draw so far:
 /// line plots with a legend, scatter plots in panels that share their axes,
-/// and an image with its cross-sections and results.
+/// bars and a histogram, a polar plot, and an image with its cross-sections
+/// and results.
 /// The data are those of docs/style/make_reference.py.
 /// Usage: cplotplot_reference_figures [FOLDER]   (default: this folder)
 
@@ -170,6 +171,24 @@ Figure bars(const Theme& theme) {
     return fig;
 }
 
+/// Two lobes over a full turn.
+Figure polar(const Theme& theme) {
+    const std::vector<double> t = linspace(0.0, 2.0 * std::numbers::pi, 721);
+    std::vector<double> vertical, horizontal;
+    for (const double a : t) {
+        const double c = std::abs(std::cos(a)), s = std::abs(std::sin(a));
+        vertical.push_back(c * c * c);
+        horizontal.push_back(0.75 * s * std::sqrt(s));
+    }
+    Figure fig({.width_mm = 82.5, .height_mm = 80, .theme = theme});
+    PolarAxes& ax = fig.polar(1, 1, 0);
+    ax.plot(t, vertical, {.label = "Vertical"});
+    ax.plot(t, horizontal, {.label = "Horizontal"});
+    ax.set_title("Polar");
+    ax.legend();
+    return fig;
+}
+
 /// Bessel function J0 as the mean of cos(x sin t) over half a turn.
 double bessel_j0(double x) {
     constexpr int kSteps = 128;
@@ -256,6 +275,7 @@ int main(int argc, char** argv) {
             {"lines", lines(theme)},
             {"spots", spots(theme)},
             {"bars", bars(theme)},
+            {"polar", polar(theme)},
             {"beam_profile_turbo", beam_profile(theme, Colormap::Turbo, 0.6)},
             {"beam_profile_viridis",
              beam_profile(theme, Colormap::Viridis, 0.5)}};

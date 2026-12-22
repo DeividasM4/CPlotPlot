@@ -90,12 +90,28 @@ struct Axes::Data {
     }
 };
 
+/// What PolarAxes stores.
+struct PolarPlot {
+    Cell cell;
+    std::vector<Series> series;  ///< x: angles [rad], y: radii.
+    AxisSettings r;
+    std::optional<std::vector<double>> angles;  ///< [degrees]
+    std::vector<std::string> angle_labels;
+    std::optional<double> number_angle;  ///< [degrees]
+    ThetaZero zero{ThetaZero::East};
+    ThetaDirection direction{ThetaDirection::CounterClockwise};
+    std::string title;
+    bool grid{true};
+    std::optional<LegendOptions> legend;
+};
+
 struct Figure::Data {
     FigureOptions options;
     int rows{0}, columns{0};  ///< 0: no panel yet.
     bool bad_grid{false};     ///< Panels from different grids.
     GridOptions share;
     std::vector<std::unique_ptr<Axes>> axes;
+    std::vector<std::unique_ptr<PolarAxes>> polar;
     std::vector<std::pair<Cell, std::vector<Readout>>> readouts;
     std::optional<FigureLegendOptions> legend;
 };

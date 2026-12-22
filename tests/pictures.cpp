@@ -502,6 +502,115 @@ Figure histograms(const Theme& theme) {
     return fig;
 }
 
+/// Bars and histograms that are easy to get wrong.
+Figure hard_bars() {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Figure fig({.width_mm = 240, .height_mm = 150});
+    auto panel = [&](int i, const char* title) -> Axes& {
+        Axes& ax = fig.subplot(2, 4, i);
+        ax.set_title(title);
+        return ax;
+    };
+    const std::vector<std::string> abc{"A", "B", "C"};
+    panel(0, "All zero").bar(abc, std::vector<double>{0, 0, 0});
+    panel(1, "One bar").bar({"Only"}, std::vector<double>{3});
+    panel(2, "Missing value").bar(abc, std::vector<double>{2, nan, 1});
+    panel(3, "All negative").bar(abc, std::vector<double>{-2, -3, -1});
+    std::vector<double> many, at;
+    for (int i = 0; i < 400; ++i) {
+        at.push_back(i);
+        many.push_back(1.0 + std::sin(0.05 * i));
+    }
+    panel(4, "400 bars").bar(at, many);
+    panel(5, "One value").hist(std::vector<double>(20, 2.5));
+    Axes& log = panel(6, "Counts, log scale");
+    std::vector<double> tail;
+    for (int i = 1; i <= 5000; ++i) tail.push_back(-std::log(i / 5001.0));
+    log.hist(tail);
+    log.set_yscale(Scale::Log);
+    Axes& names = panel(7, "60 names");
+    std::vector<std::string> long_names;
+    std::vector<double> ones;
+    for (int i = 1; i <= 60; ++i) {
+        long_names.push_back("Part " + std::to_string(i));
+        ones.push_back(1.0 + i % 3);
+    }
+    names.bar(long_names, ones);
+    return fig;
+}
+
+/// Two lobes, for polar plots of any size.
+void lobes(PolarAxes& ax) {
+    std::vector<double> t, a, b;
+    for (int i = 0; i <= 360; ++i) {
+        t.push_back(i * 3.141592653589793 / 180.0);
+        const double c = std::abs(std::cos(t.back()));
+        a.push_back(c * c * c);
+        b.push_back(0.75 * std::pow(std::abs(std::sin(t.back())), 1.5));
+    }
+    ax.plot(t, a, {.label = "Vertical"});
+    ax.plot(t, b, {.label = "Horizontal"});
+}
+
+/// The kinds of polar plots.
+Figure polar_kinds(const Theme& theme) {
+    Figure fig({.width_mm = 200, .height_mm = 150, .theme = theme});
+    std::vector<double> t, gain, wind, speed;
+    for (int i = 0; i <= 720; ++i) {
+        t.push_back(i * 3.141592653589793 / 360.0);
+        const double u = 9.0 * std::sin(t.back());
+        const double e = u == 0.0 ? 1.0 : std::sin(u) / u;
+        gain.push_back(20.0 * std::log10(std::max(std::abs(e), 1e-6)));
+    }
+    PolarAxes& antenna = fig.polar(2, 2, 0);
+    antenna.plot(t, gain, {.label = "Gain (dB)"});
+    antenna.set_rlim(-40, 0);
+    antenna.set_theta_zero(ThetaZero::North);
+    antenna.set_theta_direction(ThetaDirection::Clockwise);
+    antenna.set_title("Decibels, 0° at the top, clockwise");
+    antenna.legend();
+
+    std::mt19937 random(3);
+    for (int i = 0; i < 250; ++i) {
+        const double a = static_cast<double>(random()) / 4294967296.0;
+        const double b = static_cast<double>(random()) / 4294967296.0;
+        wind.push_back(0.8 + 1.4 * a * a - 0.9 * b);
+        speed.push_back(14.0 * std::sqrt(a * b));
+    }
+    PolarAxes& compass = fig.polar(2, 2, 1);
+    compass.scatter(wind, speed, {.label = "Wind (m/s)", .opacity = 0.6});
+    compass.set_theta_zero(ThetaZero::North);
+    compass.set_theta_direction(ThetaDirection::Clockwise);
+    compass.set_thetaticks_deg({0, 45, 90, 135, 180, 225, 270, 315},
+                               {"N", "NE", "E", "SE", "S", "SW", "W", "NW"});
+    compass.set_title("Points, labels of your own");
+    compass.legend({.loc = Loc::OutsideRight});
+
+    PolarAxes& cut = fig.polar(2, 2, 2);
+    lobes(cut);
+    cut.set_rlim(0, 0.6);
+    cut.set_title("Cut at the outer circle");
+
+    PolarAxes& large = fig.polar(2, 2, 3);
+    std::vector<double> big;
+    for (const double a : t) {
+        big.push_back(2.4e6 * (1.0 + 0.4 * std::cos(3 * a)));
+    }
+    large.plot(t, big, {.dash = Dash::dashed()});
+    large.set_title("Large numbers");
+    return fig;
+}
+
+/// The same plot at falling sizes.
+Figure polar_sizes() {
+    Figure fig({.width_mm = 250, .height_mm = 84});
+    fig.gridspec(1, 5, {.width_ratios = {80, 60, 45, 35, 25}});
+    for (int i = 0; i < 5; ++i) {
+        lobes(fig.polar({.row = 0, .column = i}));
+    }
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -532,7 +641,9 @@ int main(int argc, char** argv) {
     for (const auto& [name, fig] :
          {std::pair<const char*, Figure (*)()>{"hard_cases.png", hard_cases},
           {"hard_images.png", hard_images},
-          {"legends.png", legends}}) {
+          {"legends.png", legends},
+          {"hard_bars.png", hard_bars},
+          {"polar_sizes.png", polar_sizes}}) {
         const auto saved = fig().save(out / name, {.dpi = 180});
         if (saved) continue;
         std::fprintf(stderr, "%s\n", saved.error().message.c_str());
@@ -549,12 +660,15 @@ int main(int argc, char** argv) {
                 bar_kinds(theme).save(out / ("bar_kinds" + end + ending));
             const auto d =
                 histograms(theme).save(out / ("histograms" + end + ending));
-            if (a && b && c && d) continue;
+            const auto e =
+                polar_kinds(theme).save(out / ("polar_kinds" + end + ending));
+            if (a && b && c && d && e) continue;
             std::fprintf(stderr, "%s\n",
                          (!a   ? a.error()
                           : !b ? b.error()
                           : !c ? c.error()
-                               : d.error()).message.c_str());
+                          : !d ? d.error()
+                               : e.error()).message.c_str());
             return 1;
         }
     }

@@ -38,6 +38,14 @@ struct Piece {
 [[nodiscard]] std::vector<Piece> cut(const std::vector<Point>& points,
                                      const Rect& area);
 
+/// Cut a line to a circle.
+/// @param points The line [mm].
+/// @param centre Centre of the circle.
+/// @param radius Its radius [mm].
+/// @return The pieces inside, in order.
+[[nodiscard]] std::vector<Piece> cut_circle(const std::vector<Point>& points,
+                                            Point centre, double radius);
+
 /// Length of a segment inside a rectangle.
 /// @param a    Start [mm].
 /// @param b    End [mm].

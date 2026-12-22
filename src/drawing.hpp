@@ -83,7 +83,7 @@ inline PathItem filled(PathItem p, Color c, std::string tag) {
 
 /// The shape of a marker of a given width.
 inline PathItem marker_shape(Marker marker, double size, Color color,
-                      double line_width) {
+                             double line_width) {
     const double r = 0.5 * size;
     auto closed = [&](std::vector<Point> p) {
         return filled(polyline(p, true, {}, ""), color, "");
@@ -173,7 +173,8 @@ public:
         for (std::size_t i = 0; i < n; i += b.rows) {
             double w = 0.0;
             for (std::size_t k = i; k < std::min(i + b.rows, n); ++k) {
-                w = std::max(w, ::cplotplot::detail::width(b.entries[k].label, b.em));
+                w = std::max(w, ::cplotplot::detail::width(
+                                    b.entries[k].label, b.em));
             }
             b.column_x.push_back(x);
             x += 2.8 * b.em + w + 2.0 * b.em;

@@ -3,15 +3,17 @@
 A plotting library for C++20. It writes figures to SVG, PDF and PNG files,
 with no Python, GPU or window system.
 
-**Status:** early. Line and scatter plots, images with colour bars, linear
-and log axes, panels of different sizes, legends and two themes work and
-write SVG, PDF and PNG. More plot types follow; see
-[the roadmap](docs/ROADMAP.md).
+**Status:** early. Line and scatter plots, bar charts, histograms, polar
+plots, images with colour bars, linear and log axes, panels of different
+sizes, legends and two themes work and write SVG, PDF and PNG. More plot
+types follow; see [the roadmap](docs/ROADMAP.md).
 
 | Light | Dark |
 |---|---|
 | ![](docs/figures/lines_light.png) | ![](docs/figures/lines_dark.png) |
 | ![](docs/figures/spots_light.png) | ![](docs/figures/spots_dark.png) |
+| ![](docs/figures/bars_light.png) | ![](docs/figures/bars_dark.png) |
+| ![](docs/figures/polar_light.png) | ![](docs/figures/polar_dark.png) |
 | ![](docs/figures/beam_profile_turbo_light.png) | ![](docs/figures/beam_profile_turbo_dark.png) |
 
 [examples/reference_figures.cpp](examples/reference_figures.cpp) draws
@@ -48,6 +50,25 @@ image.colorbar({.label = "Irradiance (W/mm²)"});
 Axes& top = fig.subplot({.row = 0}, {.share_x = &image});
 top.plot(x, middle_row);
 ```
+
+Bars, a histogram and a polar plot. Angles are in radians:
+
+```cpp
+Figure fig({.width_mm = 200, .height_mm = 70});
+Axes& bars = fig.subplot(1, 3, 0);
+bars.bar({"A", "B", "C"}, before, {.label = "Before"});
+bars.bar({"A", "B", "C"}, after, {.label = "After"});  // side by side
+
+Axes& counts = fig.subplot(1, 3, 1);
+counts.hist(values);
+counts.axvline(limit, {.dash = Dash::dashed(), .text = "Limit"});
+
+PolarAxes& polar = fig.polar(1, 3, 2);
+polar.plot(theta, r);
+```
+
+`.stacked = true` puts bars on the ones before, `barh()` draws them from left
+to right, and `histogram()` returns the counts without a figure.
 
 Options are given in the order in which the struct declares them.
 
