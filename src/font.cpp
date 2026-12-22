@@ -415,6 +415,20 @@ const FontMetrics& dejavu_sans() {
     return font;
 }
 
+std::span<const std::uint8_t> dejavu_sans_bold_ttf() noexcept {
+    return {detail::kDejaVuSansBoldTtf, detail::kDejaVuSansBoldTtfSize};
+}
+
+const FontMetrics& builtin_font(FontWeight weight) {
+    if (weight == FontWeight::Regular) return dejavu_sans();
+    static const FontMetrics font = [] {
+        Expected<FontMetrics> m = FontMetrics::parse(dejavu_sans_bold_ttf());
+        CPLOTPLOT_ASSERT(m.has_value(), "embedded bold font does not parse");
+        return std::move(*m);
+    }();
+    return font;
+}
+
 Expected<std::u32string> decode_text(std::string_view utf8,
                                      const FontMetrics& font) {
     Expected<std::u32string> chars = detail::decode_utf8(utf8);
@@ -431,8 +445,9 @@ Expected<std::u32string> decode_text(std::string_view utf8,
     return chars;
 }
 
-Expected<double> text_width_mm(std::string_view utf8, double size_mm) {
-    const FontMetrics& f = dejavu_sans();
+Expected<double> text_width_mm(std::string_view utf8, double size_mm,
+                               FontWeight weight) {
+    const FontMetrics& f = builtin_font(weight);
     Expected<std::u32string> chars = decode_text(utf8, f);
     if (!chars) return unexpected(std::move(chars).error());
     std::uint64_t units = 0;

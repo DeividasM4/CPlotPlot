@@ -4,9 +4,9 @@
 ///
 /// A Sheet is a page size and an ordered list of primitives in paper
 /// millimetres, origin at the bottom-left corner of the page, x to the
-/// right, y up (PDF's orientation). The PDF writer (pdf.hpp), the SVG
-/// writer (svg.hpp) and an app's preview draw the same list; they
-/// never read the semantic tags, which exist for tests and the preview's
+/// right, y up (PDF's orientation). The SVG writer (svg.hpp), the PDF
+/// writer (pdf.hpp) and the pixel renderer (image.hpp) draw the same list;
+/// they never read the semantic tags, which exist for tests and the preview's
 /// hover only. Items are drawn in list order (later items on top).
 ///
 /// Geometry is exact as stored: a path is straight segments and cubic
@@ -14,9 +14,11 @@
 /// Circular arcs are approximated by cubic Béziers when they are added
 /// (append_arc(); the radial error bound is arc_bezier_error()).
 ///
-/// Depends on nothing but the standard library.
+#include <cplotplot/color.hpp>
+#include <cplotplot/font.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <variant>
@@ -67,39 +69,44 @@ struct Point {
     friend bool operator==(const Point&, const Point&) = default;
 };
 
-/// ISO 128-20 line type of a stroke.
-enum class LineType : std::uint8_t {
-    Continuous,  ///< Solid line (type 01).
-    Dashed,      ///< Dashes 12 d, gaps 3 d (type 02), d = line width.
-    Chain,       ///< Long dash 24 d, gap 3 d, dot 0.5 d, gap 3 d (type 04,
-                 ///< long-dashed dotted: axes and centre lines).
+/// An axis-parallel rectangle on the sheet [mm].
+struct Rect {
+    double x{0.0};       ///< Left edge [mm].
+    double y{0.0};       ///< Bottom edge [mm].
+    double width{0.0};   ///< Horizontal extent [mm], >= 0.
+    double height{0.0};  ///< Vertical extent [mm], >= 0.
+
+    /// Memberwise equality (exact).
+    friend bool operator==(const Rect&, const Rect&) = default;
+};
+
+/// How a line ends (also each dash of a dashed line).
+enum class LineCap : std::uint8_t {
+    Butt,   ///< Exactly at the end point.
+    Round,  ///< With a half circle around the end point.
+};
+
+/// How two segments of a line meet.
+enum class LineJoin : std::uint8_t {
+    Round,  ///< With a circle around the common point.
+    Miter,  ///< With a sharp corner (cut off beyond 4 line widths).
 };
 
 /// How a path's line is drawn.
 struct Stroke {
-    double width_mm{kThinLineMm};             ///< Line width [mm], > 0.
-    LineType type{LineType::Continuous};      ///< Line type.
+    double width_mm{kThinLineMm};  ///< Line width [mm], > 0.
+    Color color{};                 ///< Colour and opacity.
+    /// Lengths of dashes and gaps in turn, starting with a dash [mm]; an
+    /// even number of values >= 0 with a sum > 0, or empty for a solid
+    /// line.
+    std::vector<double> dash_mm{};
+    /// Distance into the dash list at which the line starts [mm], >= 0.
+    double dash_offset_mm{0.0};
+    LineCap cap{LineCap::Butt};      ///< Line and dash ends.
+    LineJoin join{LineJoin::Round};  ///< Corners.
 
     /// Memberwise equality.
     friend bool operator==(const Stroke&, const Stroke&) = default;
-};
-
-/// Dash array of a stroke [mm on paper]: alternating dash and gap
-/// lengths starting with a dash, phase 0, from the ISO 128-20 element
-/// lengths (multiples of the line width d) of its LineType. Both writers
-/// use this array (PDF `d` operator, SVG `stroke-dasharray`). The lines
-/// end in butt caps, so a dash is drawn exactly as long as listed.
-/// @param stroke The stroke.
-/// @return Empty for Continuous; {12d, 3d} for Dashed; {24d, 3d, 0.5d,
-///         3d} for Chain.
-[[nodiscard]] std::vector<double> dash_pattern(const Stroke& stroke);
-
-/// What is painted of a path. Fill uses the non-zero winding rule and is
-/// always black, as is the stroke.
-enum class Paint : std::uint8_t {
-    Stroke,      ///< Outline only.
-    Fill,        ///< Interior only (e.g. arrowheads); the path is closed.
-    FillStroke,  ///< Interior, then outline.
 };
 
 /// Kind of a path segment.
@@ -124,8 +131,15 @@ struct PathItem {
     Point start{};                  ///< First point [mm].
     std::vector<Segment> segments;  ///< Segments in drawing order.
     bool closed{false};  ///< Whether the end joins back to start.
-    Paint paint{Paint::Stroke};     ///< Stroke, fill or both.
-    Stroke stroke{};                ///< Line width and type when stroked.
+    /// Colour of the interior (non-zero winding rule), painted first; a
+    /// filled path is closed. None: not filled.
+    std::optional<Color> fill{};
+    std::optional<Stroke> stroke{};  ///< The outline. None: not drawn.
+    std::optional<Rect> clip{};      ///< Only what lies inside is drawn.
+    /// The PNG renderer may move the outline by up to half a pixel, so
+    /// that horizontal and vertical lines are sharp. Vector files ignore
+    /// it.
+    bool snap{false};
     std::string tag;  ///< Semantic tag (tests and preview only).
 
     /// Append a straight segment.
@@ -144,7 +158,7 @@ struct PathItem {
 /// Build an open or closed polyline.
 /// @param points Vertices in order [mm]; at least one.
 /// @param closed Whether to close the path.
-/// @param stroke Line width and type.
+/// @param stroke How the line is drawn.
 /// @param tag    Semantic tag.
 /// @return The path (start = points[0]; empty segments for one point).
 [[nodiscard]] PathItem polyline(std::span<const Point> points, bool closed,
@@ -182,13 +196,14 @@ bool append_arc(PathItem& path, Point centre, double radius, double a0,
 /// angle 0 through 2 pi).
 /// @param centre Centre [mm].
 /// @param radius Radius [mm], finite and > 0.
-/// @param stroke Line width and type.
-/// @param paint  Stroke, fill or both.
+/// @param stroke The outline, or none.
+/// @param fill   The interior, or none.
 /// @param tag    Semantic tag.
 /// @return The circle; an empty path at @p centre when @p radius is out of
 ///         range.
-[[nodiscard]] PathItem circle(Point centre, double radius, Stroke stroke,
-                              Paint paint, std::string tag);
+[[nodiscard]] PathItem circle(Point centre, double radius,
+                              std::optional<Stroke> stroke,
+                              std::optional<Color> fill, std::string tag);
 
 /// Horizontal alignment of a text line at its anchor.
 enum class HAlign : std::uint8_t {
@@ -204,13 +219,7 @@ enum class VAlign : std::uint8_t {
     Top,       ///< The capital height is at the anchor.
 };
 
-/// Direction of a text line.
-enum class TextRotation : std::uint8_t {
-    None,   ///< Left to right along +x.
-    Ccw90,  ///< Bottom to top along +y (rotated 90 degrees CCW).
-};
-
-/// One line of text in the sheet's font (DejaVu Sans Book).
+/// One line of text in the built-in font (DejaVu Sans).
 ///
 /// The advance widths of the embedded font place the glyphs: no kerning,
 /// no ligatures, left to right only. The text must be valid
@@ -222,12 +231,26 @@ struct TextItem {
     std::string text;        ///< UTF-8, one line.
     HAlign h_align{HAlign::Left};       ///< Horizontal alignment.
     VAlign v_align{VAlign::Baseline};   ///< Vertical alignment.
-    TextRotation rotation{TextRotation::None};  ///< Direction.
+    double angle_deg{0.0};  ///< Turn around the anchor [deg], CCW.
+    FontWeight weight{FontWeight::Regular};  ///< Regular or bold.
+    Color color{};                ///< Colour and opacity.
+    std::optional<Rect> clip{};   ///< Only what lies inside is drawn.
+    std::string tag;  ///< Semantic tag (tests and preview only).
+};
+
+/// One shape repeated at many positions, such as the points of a scatter
+/// plot. Drawn in the order of the positions, each on top of the last.
+struct MarkerItem {
+    /// The shape around the origin: a path with a fill, a stroke or both
+    /// (its own clip, snap and tag are ignored).
+    PathItem shape{};
+    std::vector<Point> at;       ///< Where the shape's origin goes [mm].
+    std::optional<Rect> clip{};  ///< Only what lies inside is drawn.
     std::string tag;  ///< Semantic tag (tests and preview only).
 };
 
 /// One primitive of the display list.
-using Item = std::variant<PathItem, TextItem>;
+using Item = std::variant<PathItem, TextItem, MarkerItem>;
 
 /// A sheet: one page.
 struct Sheet {

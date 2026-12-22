@@ -40,13 +40,14 @@ std::vector<Sheet> sample() {
                                    false, Stroke{kThinLineMm}, "line"));
     a4.items.emplace_back(polyline(
         std::vector<Point>{{50, 20}, {80, 20}, {80, 60}}, false,
-        Stroke{kThickLineMm, LineType::Dashed}, "dashed"));
+        Stroke{.width_mm = 0.5, .dash_mm = {6.0, 1.5}}, "dashed"));
     PathItem tri = polyline(std::vector<Point>{{5, 5}, {8, 6}, {5, 7}}, true,
                             Stroke{}, "arrow");
-    tri.paint = Paint::Fill;
+    tri.stroke.reset();
+    tri.fill = Color{};
     a4.items.emplace_back(tri);
     a4.items.emplace_back(
-        circle({200, 150}, 3.0, Stroke{kThinLineMm}, Paint::Stroke, "circle"));
+        circle({200, 150}, 3.0, Stroke{kThinLineMm}, std::nullopt, "circle"));
     TextItem micro;
     micro.at = {100, 50};
     micro.size_mm = 3.5;
@@ -65,7 +66,7 @@ std::vector<Sheet> sample() {
     up.text = "W";
     up.h_align = HAlign::Right;
     up.v_align = VAlign::Top;
-    up.rotation = TextRotation::Ccw90;
+    up.angle_deg = 90.0;
     a4.items.emplace_back(up);
     TextItem empty;  // writes nothing
     empty.at = {1, 1};
@@ -73,7 +74,7 @@ std::vector<Sheet> sample() {
 
     Sheet a3 = make_sheet(PageFormat::A3);
     a3.items.emplace_back(polyline(std::vector<Point>{{0, 148.5}, {420, 148.5}},
-                                   false, Stroke{kThinLineMm, LineType::Chain},
+                                   false, Stroke{.dash_mm = {6.0, 0.75, 0.125, 0.75}},
                                    "axis"));
     return {a4, a3, make_sheet(PageFormat::Letter)};
 }
@@ -430,4 +431,31 @@ TEST_CASE("pdf: refusals") {
     PdfInfo in;
     in.title = "\xC0\xAF";
     CHECK(code_of({make_sheet(PageFormat::A4)}, in) == code::kTextInvalid);
+}
+
+TEST_CASE("pdf: refuses what it cannot draw yet") {
+    const PathItem line = polyline(std::vector<Point>{{1, 1}, {5, 5}}, false,
+                                   Stroke{}, "");
+    auto refused = [](Item item) {
+        Sheet s = make_sheet(PageFormat::A4);
+        s.items.push_back(std::move(item));
+        const auto r = write_pdf({s}, {});
+        return !r.has_value() && r.error().code == code::kFormatUnsupported;
+    };
+    CHECK_FALSE(refused(line));
+    PathItem red = line;
+    red.stroke->color = Color{255, 0, 0};
+    CHECK(refused(red));
+    PathItem clear = line;
+    clear.stroke->color.a = 128;
+    CHECK(refused(clear));
+    PathItem clipped = line;
+    clipped.clip = Rect{0, 0, 3, 3};
+    CHECK(refused(clipped));
+    TextItem bold;
+    bold.text = "A";
+    CHECK_FALSE(refused(bold));
+    bold.weight = FontWeight::Bold;
+    CHECK(refused(bold));
+    CHECK(refused(MarkerItem{line, {{1, 1}}, {}, ""}));
 }

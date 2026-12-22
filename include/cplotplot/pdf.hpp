@@ -46,8 +46,10 @@ struct PdfInfo {
 ///         (no sheet; a page size not finite or not > 0 or above
 ///         kMaxCoordinateMm; a coordinate, line width, dash or font size
 ///         not finite, out of range or not > 0; a fill on an open path is
-///         allowed and closes it), `text.invalid` or
-///         `font.missing_glyph` (decode_text()).
+///         allowed and closes it), `text.invalid`,
+///         `font.missing_glyph` (decode_text()), or `format.unsupported`:
+///         the writer draws only black lines, areas and regular text so
+///         far (docs/ROADMAP.md, milestone 2).
 [[nodiscard]] Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
                                               const PdfInfo& info);
 

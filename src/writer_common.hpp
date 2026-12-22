@@ -21,6 +21,10 @@ extern const std::uint8_t kDejaVuSansTtf[];
 /// Its size in bytes.
 extern const std::size_t kDejaVuSansTtfSize;
 
+/// The embedded bold font file and its size in bytes.
+extern const std::uint8_t kDejaVuSansBoldTtf[];
+extern const std::size_t kDejaVuSansBoldTtfSize;
+
 /// Format a finite number in fixed notation with at most @p decimals
 /// decimals, rounded correctly (std::to_chars), trailing zeros and a
 /// trailing point removed, `-0` written as `0`; locale-independent.
@@ -49,16 +53,15 @@ struct PlacedText {
     std::vector<std::uint16_t> glyphs; ///< Glyph ids, one per code point.
     Point origin{};       ///< Start of the baseline [mm].
     double size_mm{0.0};  ///< Font size (em) [mm].
-    bool rotated{false};  ///< Whether the line runs along +y.
+    /// Unit vector along the line; the glyphs' up direction is (-y, x).
+    Point along{1.0, 0.0};
 };
 
 /// Resolve a text item's glyphs and the baseline start from its anchor,
-/// alignment and the advance widths of @p font (no kerning).
+/// alignment and the advance widths of its font (no kerning).
 /// @param item The text item (numbers already checked).
-/// @param font The font.
 /// @return The placed text, or decode_text()'s error.
-[[nodiscard]] Expected<PlacedText> place_text(const TextItem& item,
-                                              const FontMetrics& font);
+[[nodiscard]] Expected<PlacedText> place_text(const TextItem& item);
 
 /// SHA-256 of a byte string (FIPS 180-4).
 /// @param data The bytes.

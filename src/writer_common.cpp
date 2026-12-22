@@ -5,6 +5,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -15,8 +17,7 @@ namespace cplotplot::detail {
 
 namespace {
 
-/// A malformed composed sheet: compose_sheet() never writes one, so these
-/// texts are internal (docs/MESSAGE_STYLE.md section 7).
+/// A malformed sheet; the layout never builds one.
 Unexpected<Error> sheet_error(std::string message) {
     return unexpected(Error{code::kSheetInvalid, std::move(message)});
 }
@@ -44,10 +45,36 @@ Expected<void> check_path(const PathItem& p, std::size_t index) {
             return sheet_error(where + ": path point not finite or too large");
         }
     }
-    if (p.paint != Paint::Fill) {
-        if (!positive_ok(p.stroke.width_mm)) {
+    if (p.stroke) {
+        if (!positive_ok(p.stroke->width_mm)) {
             return sheet_error(where + ": line width not finite or not > 0");
         }
+        double sum = 0.0;
+        for (const double d : p.stroke->dash_mm) {
+            if (!coordinate_ok(d) || d < 0.0) {
+                return sheet_error(where + ": dash length not finite or < 0");
+            }
+            sum += d;
+        }
+        const double offset = p.stroke->dash_offset_mm;
+        if (p.stroke->dash_mm.size() % 2 != 0 ||
+            (!p.stroke->dash_mm.empty() && !(sum > 0.0)) ||
+            !std::isfinite(offset) || offset < 0.0) {
+            return sheet_error(where + ": dash list not in pairs, all zero "
+                                       "or with a bad offset");
+        }
+    }
+    return {};
+}
+
+Expected<void> check_clip(const std::optional<Rect>& clip,
+                          std::size_t index) {
+    if (!clip) return {};
+    if (!point_ok({clip->x, clip->y}) || !coordinate_ok(clip->width) ||
+        !coordinate_ok(clip->height) || clip->width < 0.0 ||
+        clip->height < 0.0) {
+        return sheet_error("sheet item " + std::to_string(index) +
+                           ": clip rectangle not finite or negative");
     }
     return {};
 }
@@ -129,11 +156,23 @@ Expected<void> check_sheet(const Sheet& sheet) {
         const Item& item = sheet.items[i];
         if (const auto* p = std::get_if<PathItem>(&item)) {
             if (Expected<void> ok = check_path(*p, i); !ok) return ok;
+            if (Expected<void> ok = check_clip(p->clip, i); !ok) return ok;
+        } else if (const auto* m = std::get_if<MarkerItem>(&item)) {
+            if (Expected<void> ok = check_path(m->shape, i); !ok) return ok;
+            if (Expected<void> ok = check_clip(m->clip, i); !ok) return ok;
+            for (const Point q : m->at) {
+                if (point_ok(q)) continue;
+                return sheet_error("sheet item " + std::to_string(i) +
+                                   ": marker position not finite or too "
+                                   "large");
+            }
         } else {
             const auto& t = std::get<TextItem>(item);
-            if (!point_ok(t.at) || !positive_ok(t.size_mm)) {
+            if (Expected<void> ok = check_clip(t.clip, i); !ok) return ok;
+            if (!point_ok(t.at) || !positive_ok(t.size_mm) ||
+                !std::isfinite(t.angle_deg)) {
                 return sheet_error("sheet item " + std::to_string(i) +
-                                   ": text anchor or size not finite, "
+                                   ": text anchor, size or angle not finite, "
                                    "out of range or not > 0");
             }
         }
@@ -141,14 +180,29 @@ Expected<void> check_sheet(const Sheet& sheet) {
     return {};
 }
 
-Expected<PlacedText> place_text(const TextItem& item,
-                                const FontMetrics& font) {
+namespace {
+
+/// Unit vector at an angle, exact for multiples of 90 degrees.
+Point direction(double angle_deg) {
+    const double a = std::fmod(angle_deg, 360.0);
+    if (a == 0.0) return {1.0, 0.0};
+    if (a == 90.0 || a == -270.0) return {0.0, 1.0};
+    if (a == 180.0 || a == -180.0) return {-1.0, 0.0};
+    if (a == 270.0 || a == -90.0) return {0.0, -1.0};
+    const double r = a * std::numbers::pi / 180.0;
+    return {std::cos(r), std::sin(r)};
+}
+
+}  // namespace
+
+Expected<PlacedText> place_text(const TextItem& item) {
+    const FontMetrics& font = builtin_font(item.weight);
     Expected<std::u32string> chars = decode_text(item.text, font);
     if (!chars) return unexpected(std::move(chars).error());
     PlacedText out;
     out.chars = std::move(*chars);
     out.size_mm = item.size_mm;
-    out.rotated = item.rotation == TextRotation::Ccw90;
+    out.along = direction(item.angle_deg);
     std::uint64_t units = 0;
     out.glyphs.reserve(out.chars.size());
     for (const char32_t c : out.chars) {
@@ -165,12 +219,9 @@ Expected<PlacedText> place_text(const TextItem& item,
     const double cap = static_cast<double>(font.cap_height()) * scale;
     if (item.v_align == VAlign::Middle) dy = -0.5 * cap;
     if (item.v_align == VAlign::Top) dy = -cap;
-    if (out.rotated) {
-        // Direction +y, up direction -x.
-        out.origin = Point{item.at.x - dy, item.at.y + dx};
-    } else {
-        out.origin = Point{item.at.x + dx, item.at.y + dy};
-    }
+    const Point u = out.along;
+    out.origin = Point{item.at.x + dx * u.x - dy * u.y,
+                       item.at.y + dx * u.y + dy * u.x};
     return out;
 }
 
