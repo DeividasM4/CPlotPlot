@@ -1,0 +1,7 @@
+name: DejaVu Sans, Book and Bold
+version: 2.37
+source: https://dejavu-fonts.github.io/
+sha256 (DejaVuSans.ttf): 7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954
+sha256 (DejaVuSans-Bold.ttf): e6476c1b80502924294eed40894c5b18e06c181444ca953e5334262df9c27724
+license: Bitstream Vera and Arev licences (see LICENSE)
+modifications: none

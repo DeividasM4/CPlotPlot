@@ -9,13 +9,15 @@ CI and on Windows by the owner.
 - [x] CI green on Linux
 - [x] Tests pass on the owner's Windows machine
 
-## 1. First figures
+## 1. First figures (done 2026-12-22, tested on Linux and Windows)
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.
 1. The `light` and `dark` themes after `docs/style/`; the owner approves
    the first rendered figures.
 2. Display list: colour, opacity, dashes, clipping, markers, free rotation.
 3. Ticks (linear and log), labels, automatic margins, simple legend.
 4. PNG renderer and the in-memory image; `show()`.
+5. Panels in a grid, shared axes, equal aspect and one legend below the
+   figure, in a simple form (moved here from milestone 2, D-14).
 
 **Done when**
 - a line plot and a scatter need no manual spacing;
@@ -25,8 +27,8 @@ Figure and Axes, layout, themes, line and scatter, SVG and PNG.
 
 ## 2. Akymon's figures
 PDF with colour, images, compression and font subsets (subsets are done);
-`imshow` with a colour bar; subplots and gridspec; full legends; equal
-aspect and shared axes.
+`imshow` with a colour bar; gridspec with spans and size ratios; full
+legends.
 
 **Done when** three Akymon exports are reproduced side by side with today's
 matplotlib version and the owner prefers or accepts the new ones: a spot

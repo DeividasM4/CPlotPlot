@@ -2,10 +2,14 @@
 
 #include <cplotplot/font.hpp>
 
+#include "glyph_outline.hpp"
 #include "writer_common.hpp"
 
 #include <cstddef>
+#include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -14,8 +18,8 @@ namespace cplotplot {
 
 namespace {
 
-/// Millimetres with at most 6 decimals (1 nm).
-std::string num(double mm) { return detail::format_number(mm, 6); }
+/// Millimetres with at most 4 decimals (0.1 µm).
+std::string num(double mm) { return detail::format_number(mm, 4); }
 
 /// Append a code point as UTF-8, escaping XML's special characters.
 void append_xml(std::string& out, char32_t c) {
@@ -44,80 +48,243 @@ void append_xml(std::string& out, char32_t c) {
     }
 }
 
-void emit_path(std::string& out, const PathItem& p, double h) {
-    auto xy = [h](Point q) { return num(q.x) + " " + num(h - q.y); };
-    out += "<path d=\"M " + xy(p.start);
-    for (const Segment& s : p.segments) {
-        if (s.kind == SegmentKind::Cubic) {
-            out += " C " + xy(s.c1) + " " + xy(s.c2) + " " + xy(s.to);
-        } else {
-            out += " L " + xy(s.to);
-        }
+/// A name made from the content it stands for: equal content, equal name.
+std::string content_id(char kind, std::string_view content) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    const auto digest = detail::sha256(content);
+    std::string id(1, kind);
+    for (std::size_t i = 0; i < 6; ++i) {
+        id.push_back(kHex[digest[i] >> 4]);
+        id.push_back(kHex[digest[i] & 0xFu]);
     }
-    if (p.closed || p.paint != Paint::Stroke) out += " Z";
-    out += "\"";
-    out += p.paint == Paint::Stroke ? " fill=\"none\"" : " fill=\"#000\"";
-    if (p.paint == Paint::Fill) {
-        out += " stroke=\"none\"/>\n";
-        return;
-    }
-    out += " stroke=\"#000\" stroke-width=\"" + num(p.stroke.width_mm) + "\"";
-    const std::vector<double> dash = dash_pattern(p.stroke);
-    if (!dash.empty()) {
-        out += " stroke-dasharray=\"";
-        for (std::size_t i = 0; i < dash.size(); ++i) {
-            if (i > 0) out += " ";
-            out += num(dash[i]);
-        }
-        out += "\"";
-    }
-    out += "/>\n";
+    return id;
 }
 
-void emit_text(std::string& out, const detail::PlacedText& t, double h) {
-    if (t.chars.empty()) return;
-    const std::string x = num(t.origin.x);
-    const std::string y = num(h - t.origin.y);
-    out += "<text x=\"" + x + "\" y=\"" + y + "\" font-size=\"" +
-           num(t.size_mm) + "\" fill=\"#000\"";
-    // SVG's y axis points down: a counter-clockwise turn on paper is a
-    // rotation by -90 degrees in SVG.
-    if (t.rotated) out += " transform=\"rotate(-90 " + x + " " + y + ")\"";
-    out += ">";
-    for (const char32_t c : t.chars) append_xml(out, c);
-    out += "</text>\n";
+/// ` fill="#rrggbb"`, with ` fill-opacity` unless opaque.
+std::string paint(const char* what, const std::optional<Color>& c) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out = std::string(" ") + what + "=\"";
+    if (!c) return out + "none\"";
+    out += '#';
+    for (const std::uint8_t v : {c->r, c->g, c->b}) {
+        out.push_back(kHex[v >> 4]);
+        out.push_back(kHex[v & 0xFu]);
+    }
+    out += '"';
+    if (c->a != 255) {
+        out += std::string(" ") + what + "-opacity=\"" +
+               detail::format_number(c->a / 255.0, 4) + "\"";
+    }
+    return out;
 }
+
+/// Fill and stroke attributes of a path.
+std::string style(const PathItem& p) {
+    std::string out = paint("fill", p.fill);
+    if (!p.stroke) return out;
+    const Stroke& s = *p.stroke;
+    out += paint("stroke", s.color);
+    out += " stroke-width=\"" + num(s.width_mm) + "\"";
+    if (s.cap == LineCap::Round) out += " stroke-linecap=\"round\"";
+    if (s.join == LineJoin::Miter) out += " stroke-linejoin=\"miter\"";
+    if (!s.dash_mm.empty()) {
+        out += " stroke-dasharray=\"";
+        for (std::size_t i = 0; i < s.dash_mm.size(); ++i) {
+            if (i > 0) out += " ";
+            out += num(s.dash_mm[i]);
+        }
+        out += "\"";
+        if (s.dash_offset_mm > 0.0) {
+            out += " stroke-dashoffset=\"" + num(s.dash_offset_mm) + "\"";
+        }
+    }
+    return out;
+}
+
+/// Path data; y runs down from @p top.
+std::string path_data(const PathItem& p, double top) {
+    auto xy = [top](Point q) { return num(q.x) + " " + num(top - q.y); };
+    std::string out = "M" + xy(p.start);
+    char last = 'M';
+    for (const Segment& s : p.segments) {
+        if (s.kind == SegmentKind::Cubic) {
+            out += (last == 'C' ? " " : "C") + xy(s.c1) + " " + xy(s.c2) +
+                   " " + xy(s.to);
+            last = 'C';
+        } else {
+            out += (last == 'L' ? " " : "L") + xy(s.to);
+            last = 'L';
+        }
+    }
+    if (p.closed || p.fill) out += "Z";
+    return out;
+}
+
+/// Path data of a glyph in font units, y up.
+std::string glyph_data(FontWeight weight, std::uint16_t glyph) {
+    auto xy = [](Point q) { return num(q.x) + " " + num(q.y); };
+    std::string out;
+    for (const auto& c : detail::builtin_outline(weight, glyph)) {
+        out += "M" + xy(c.start);
+        for (const auto& s : c.segments) {
+            out += s.curve ? "Q" + xy(s.c) + " " + xy(s.to) : "L" + xy(s.to);
+        }
+        out += "Z";
+    }
+    return out;
+}
+
+/// Writes the body and collects the shapes it refers to.
+class SvgBody {
+public:
+    SvgBody(double height, SvgText text) : h_(height), text_(text) {}
+
+    Expected<void> add(const Item& item) {
+        if (const auto* p = std::get_if<PathItem>(&item)) {
+            if (!p->fill && !p->stroke) return {};
+            set_clip(p->clip);
+            body_ += "<path d=\"" + path_data(*p, h_) + "\"" + style(*p) +
+                     "/>\n";
+            return {};
+        }
+        if (const auto* m = std::get_if<MarkerItem>(&item)) {
+            markers(*m);
+            return {};
+        }
+        const auto& t = std::get<TextItem>(item);
+        Expected<detail::PlacedText> placed = detail::place_text(t);
+        if (!placed) return unexpected(std::move(placed).error());
+        if (placed->chars.empty()) return {};
+        set_clip(t.clip);
+        if (text_ == SvgText::Text) {
+            real_text(t, *placed);
+        } else {
+            outlines(t, *placed);
+        }
+        return {};
+    }
+
+    std::string finish() {
+        set_clip(std::nullopt);
+        std::string out;
+        if (!defs_.empty()) {
+            out = "<defs>\n";
+            for (const auto& [id, element] : defs_) out += element;
+            out += "</defs>\n";
+        }
+        return out + body_;
+    }
+
+private:
+    double h_;
+    SvgText text_;
+    std::string body_;
+    std::map<std::string, std::string> defs_;  ///< id -> element
+    std::optional<Rect> clip_;                 ///< of the open group
+
+    void set_clip(const std::optional<Rect>& clip) {
+        if (clip == clip_) return;
+        if (clip_) body_ += "</g>\n";
+        clip_ = clip;
+        if (!clip) return;
+        const std::string rect =
+            "<rect x=\"" + num(clip->x) + "\" y=\"" +
+            num(h_ - clip->y - clip->height) + "\" width=\"" +
+            num(clip->width) + "\" height=\"" + num(clip->height) + "\"/>";
+        const std::string id = content_id('c', rect);
+        defs_[id] = "<clipPath id=\"" + id + "\">" + rect + "</clipPath>\n";
+        body_ += "<g clip-path=\"url(#" + id + ")\">\n";
+    }
+
+    void markers(const MarkerItem& m) {
+        if (m.at.empty() || (!m.shape.fill && !m.shape.stroke)) return;
+        set_clip(m.clip);
+        const std::string d = path_data(m.shape, 0.0);
+        const std::string id = content_id('m', d);
+        defs_[id] = "<path id=\"" + id + "\" d=\"" + d + "\"/>\n";
+        body_ += "<g" + style(m.shape) + ">\n";
+        for (const Point q : m.at) {
+            body_ += "<use xlink:href=\"#" + id + "\" x=\"" + num(q.x) +
+                     "\" y=\"" + num(h_ - q.y) + "\"/>\n";
+        }
+        body_ += "</g>\n";
+    }
+
+    void outlines(const TextItem& t, const detail::PlacedText& p) {
+        const FontMetrics& font = builtin_font(t.weight);
+        const double k = t.size_mm / font.units_per_em();
+        auto f = [](double v) { return detail::format_number(v, 9); };
+        // Font units, y up, to millimetres, y down.
+        body_ += "<g transform=\"matrix(" + f(k * p.along.x) + " " +
+                 f(-k * p.along.y) + " " + f(-k * p.along.y) + " " +
+                 f(-k * p.along.x) + " " + num(p.origin.x) + " " +
+                 num(h_ - p.origin.y) + ")\"" + paint("fill", t.color) +
+                 " role=\"img\" aria-label=\"";
+        for (const char32_t c : p.chars) append_xml(body_, c);
+        body_ += "\">";
+        std::uint64_t x = 0;
+        for (const std::uint16_t g : p.glyphs) {
+            const std::string id =
+                (t.weight == FontWeight::Bold ? "djb" : "djr") +
+                std::to_string(g);
+            auto it = defs_.find(id);
+            if (it == defs_.end()) {
+                const std::string d = glyph_data(t.weight, g);
+                it = defs_.emplace(id, d.empty() ? "" : "<path id=\"" + id +
+                                                            "\" d=\"" + d +
+                                                            "\"/>\n").first;
+            }
+            if (!it->second.empty()) {
+                body_ += "<use xlink:href=\"#" + id + "\"";
+                if (x > 0) body_ += " x=\"" + std::to_string(x) + "\"";
+                body_ += "/>";
+            }
+            x += font.advance(g);
+        }
+        body_ += "</g>\n";
+    }
+
+    void real_text(const TextItem& t, const detail::PlacedText& p) {
+        const std::string x = num(p.origin.x);
+        const std::string y = num(h_ - p.origin.y);
+        body_ += "<text x=\"" + x + "\" y=\"" + y + "\" font-size=\"" +
+                 num(p.size_mm) + "\"" + paint("fill", t.color);
+        if (t.weight == FontWeight::Bold) body_ += " font-weight=\"bold\"";
+        if (p.along != Point{1.0, 0.0}) {
+            // SVG's y axis points down, so its angles run clockwise.
+            body_ += " transform=\"rotate(" +
+                     detail::format_number(-t.angle_deg, 6) + " " + x + " " +
+                     y + ")\"";
+        }
+        body_ += ">";
+        for (const char32_t c : p.chars) append_xml(body_, c);
+        body_ += "</text>\n";
+    }
+};
 
 }  // namespace
 
-Expected<std::string> write_svg(const Sheet& sheet) {
+Expected<std::string> write_svg(const Sheet& sheet,
+                                const SvgOptions& options) {
     if (Expected<void> ok = detail::check_sheet(sheet); !ok) {
         return unexpected(ok.error());
     }
-    const FontMetrics& font = dejavu_sans();
-    const double h = sheet.height_mm;
-    const std::string w_s = num(sheet.width_mm);
-    const std::string h_s = num(h);
-    std::string out =
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"" +
-        w_s + "mm\" height=\"" + h_s + "mm\" viewBox=\"0 0 " + w_s + " " +
-        h_s + "\">\n"
-        "<g fill=\"none\" stroke=\"none\" stroke-linecap=\"butt\" "
-        "stroke-linejoin=\"round\" font-family=\"DejaVu Sans\" "
-        "xml:space=\"preserve\">\n";
+    SvgBody body(sheet.height_mm, options.text);
     for (const Item& item : sheet.items) {
-        if (const auto* p = std::get_if<PathItem>(&item)) {
-            emit_path(out, *p, h);
-            continue;
+        if (Expected<void> ok = body.add(item); !ok) {
+            return unexpected(ok.error());
         }
-        Expected<detail::PlacedText> t =
-            detail::place_text(std::get<TextItem>(item), font);
-        if (!t) return unexpected(std::move(t).error());
-        emit_text(out, *t, h);
     }
-    out += "</g>\n</svg>\n";
-    return out;
+    const std::string w = num(sheet.width_mm);
+    const std::string h = num(sheet.height_mm);
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+           "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+           "xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" "
+           "width=\"" + w + "mm\" height=\"" + h + "mm\" viewBox=\"0 0 " + w +
+           " " + h + "\">\n"
+           "<g fill=\"none\" stroke=\"none\" stroke-linecap=\"butt\" "
+           "stroke-linejoin=\"round\" font-family=\"DejaVu Sans\" "
+           "xml:space=\"preserve\">\n" + body.finish() + "</g>\n</svg>\n";
 }
 
 }  // namespace cplotplot

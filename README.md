@@ -3,22 +3,35 @@
 A plotting library for C++20. It writes figures to SVG, PDF and PNG files,
 with no Python, GPU or window system.
 
-**Status:** early. The repository holds the SVG and PDF writers, the font
-reader and the plan. There is no plotting API yet; see
-[the roadmap](docs/ROADMAP.md).
+**Status:** early. Line and scatter plots, linear and log axes, panels,
+legends and two themes work and write SVG and PNG. PDF for figures, images
+and more plot types follow; see [the roadmap](docs/ROADMAP.md).
 
-The API it is heading for:
+| Light | Dark |
+|---|---|
+| ![](docs/figures/lines_light.png) | ![](docs/figures/lines_dark.png) |
+| ![](docs/figures/spots_light.png) | ![](docs/figures/spots_dark.png) |
+
+[examples/reference_figures.cpp](examples/reference_figures.cpp) draws
+these. A figure in short:
 
 ```cpp
+#include <cplotplot/cplotplot.hpp>
 using namespace cplotplot;
 
-Figure fig({.width_mm = 160, .height_mm = 100, .theme = themes::light()});
+Figure fig({.width_mm = 150, .height_mm = 90, .theme = themes::light()});
 Axes& ax = fig.subplot(1, 1, 0);
 ax.plot(x, y, {.label = "Tangential", .line_width_pt = 1.5});
-ax.set_xlabel("Spatial frequency [cycles/mm]");
+ax.set_xlabel("Spatial frequency (cycles/mm)");
 ax.legend();
-auto saved = fig.save("mtf.pdf");
+
+if (auto saved = fig.save("mtf.svg"); !saved) {
+    std::puts(saved.error().message.c_str());
+}
+auto pixels = fig.render({.dpi = 200});  // RGBA, e.g. for a texture
 ```
+
+Options are given in the order in which the struct declares them.
 
 ## Build
 
@@ -34,12 +47,22 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+To draw the example figures into the folder `out`:
+
+```powershell
+mkdir out
+.\build\examples\Release\cplotplot_reference_figures.exe out
+```
+
 As part of another CMake project:
 
 ```cmake
 add_subdirectory(cplotplot)
 target_link_libraries(my_app PRIVATE CPlotPlot::cplotplot)
 ```
+
+Texts are UTF-8. With MSVC, compile your own files with `/utf-8`, or labels
+such as "µm" are reported as invalid text.
 
 ## Documents
 

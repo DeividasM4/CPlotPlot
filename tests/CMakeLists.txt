@@ -1,6 +1,6 @@
 # Threads: pdf_test writes from several threads at once.
 find_package(Threads REQUIRED)
-foreach(_t sheet font font_subset pdf svg colormap)
+foreach(_t sheet colormap figure font font_subset image pdf svg ticks)
     add_executable(cplotplot_test_${_t} ${_t}_test.cpp main.cpp)
     target_link_libraries(cplotplot_test_${_t} PRIVATE
         CPlotPlot::cplotplot Threads::Threads)
@@ -15,6 +15,14 @@ foreach(_t sheet font font_subset pdf svg colormap)
     cplotplot_warnings(cplotplot_test_${_t})
     add_test(NAME ${_t} COMMAND cplotplot_test_${_t})
 endforeach()
+# image_test unpacks PNG files with its own copy of miniz.
+target_sources(cplotplot_test_image PRIVATE miniz_for_tests.cpp)
+target_include_directories(cplotplot_test_image SYSTEM PRIVATE
+    "${PROJECT_SOURCE_DIR}/third_party/miniz")
+# Draws the pictures that are looked at, not tested: cplotplot_pictures DIR.
+add_executable(cplotplot_pictures pictures.cpp)
+target_link_libraries(cplotplot_pictures PRIVATE CPlotPlot::cplotplot)
+cplotplot_warnings(cplotplot_pictures)
 # The published colour tables the built-in ones are compared with.
 target_compile_definitions(cplotplot_test_colormap PRIVATE
     CPLOTPLOT_COLORMAP_DIR="${PROJECT_SOURCE_DIR}/third_party/colormaps")

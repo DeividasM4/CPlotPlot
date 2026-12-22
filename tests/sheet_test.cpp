@@ -1,7 +1,6 @@
 /// @file
 /// Display-list primitives. Oracles: the
-/// ISO 216 / US Letter page sizes, the ISO 128-20 element lengths, and a
-/// dense independent sampling of each Bézier against the true circle.
+/// ISO 216 / US Letter page sizes, and a dense independent sampling of each Bézier against the true circle.
 
 #include <cplotplot/sheet.hpp>
 
@@ -62,18 +61,6 @@ TEST_CASE("sheet: landscape page sizes (ISO 216, US Letter)") {
         CHECK(s.width_mm > s.height_mm);  // landscape, never rotated
         CHECK(s.items.empty());
     }
-}
-
-TEST_CASE("sheet: ISO 128 line widths and dash patterns") {
-    CHECK(kThickLineMm == 0.5);
-    CHECK(kThinLineMm == 0.25);
-    CHECK(dash_pattern(Stroke{0.25, LineType::Continuous}).empty());
-    // Type 02: dash 12 d, gap 3 d; d = 0.25 mm.
-    CHECK(dash_pattern(Stroke{0.25, LineType::Dashed}) ==
-          std::vector<double>{3.0, 0.75});
-    // Type 04: long dash 24 d, gap 3 d, dot 0.5 d, gap 3 d; d = 0.5 mm.
-    CHECK(dash_pattern(Stroke{0.5, LineType::Chain}) ==
-          std::vector<double>{12.0, 1.5, 0.25, 1.5});
 }
 
 TEST_CASE("sheet: polyline keeps the points in order") {
@@ -178,16 +165,17 @@ TEST_CASE("sheet: append_arc joins from the current point and refuses "
 }
 
 TEST_CASE("sheet: circle is closed, four or more segments, on the circle") {
-    const PathItem c = circle({20, 30}, 4.0, Stroke{0.25}, Paint::FillStroke,
+    const PathItem c = circle({20, 30}, 4.0, Stroke{0.25}, Color{1, 2, 3},
                               "coating");
     CHECK(c.closed);
-    CHECK(c.paint == Paint::FillStroke);
+    CHECK(c.fill == Color{1, 2, 3});
+    CHECK(c.stroke == Stroke{0.25});
     CHECK(c.tag == "coating");
     CHECK(c.start == Point{24, 30});
     CHECK(c.segments.size() >= 4);
     CHECK(max_radial_error(c, {20, 30}, 4.0) <= kArcMaxErrorMm);
     CHECK(c.current().x == doctest::Approx(24.0).epsilon(1e-15));
     CHECK(std::abs(c.current().y - 30.0) < 1e-14);
-    const PathItem bad = circle({1, 2}, 0.0, {}, Paint::Stroke, "");
+    const PathItem bad = circle({1, 2}, 0.0, Stroke{}, std::nullopt, "");
     CHECK(bad.segments.empty());
 }

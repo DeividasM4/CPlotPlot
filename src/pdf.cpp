@@ -121,13 +121,34 @@ struct GState {
     std::vector<double> dash{-1.0};
 };
 
+/// Whether this writer can draw an item. Until milestone 2 it draws only
+/// black lines, areas and texts, and refuses the rest rather than write a
+/// page that looks different.
+bool supported(const Item& item) {
+    const Color black{};
+    if (const auto* p = std::get_if<PathItem>(&item)) {
+        const bool stroke_ok =
+            !p->stroke || (p->stroke->color == black &&
+                           p->stroke->cap == LineCap::Butt &&
+                           p->stroke->join == LineJoin::Round &&
+                           p->stroke->dash_offset_mm == 0.0);
+        return stroke_ok && (!p->fill || *p->fill == black) && !p->clip;
+    }
+    if (const auto* t = std::get_if<TextItem>(&item)) {
+        return t->color == black && t->weight == FontWeight::Regular &&
+               !t->clip;
+    }
+    return false;
+}
+
 void emit_path(std::string& cs, const PathItem& p, GState& gs) {
-    if (p.paint != Paint::Fill) {
-        if (p.stroke.width_mm != gs.width) {
-            cs += pt(p.stroke.width_mm) + " w\n";
-            gs.width = p.stroke.width_mm;
+    if (!p.fill && !p.stroke) return;
+    if (p.stroke) {
+        if (p.stroke->width_mm != gs.width) {
+            cs += pt(p.stroke->width_mm) + " w\n";
+            gs.width = p.stroke->width_mm;
         }
-        std::vector<double> dash = dash_pattern(p.stroke);
+        std::vector<double> dash = p.stroke->dash_mm;
         if (dash != gs.dash) {
             cs += "[";
             for (std::size_t i = 0; i < dash.size(); ++i) {
@@ -147,13 +168,8 @@ void emit_path(std::string& cs, const PathItem& p, GState& gs) {
             cs += pt(s.to.x) + " " + pt(s.to.y) + " l\n";
         }
     }
-    const bool close = p.closed || p.paint != Paint::Stroke;
-    if (close) cs += "h ";
-    switch (p.paint) {
-    case Paint::Fill: cs += "f\n"; break;
-    case Paint::FillStroke: cs += "B\n"; break;
-    case Paint::Stroke: cs += "S\n"; break;
-    }
+    if (p.closed || p.fill) cs += "h ";
+    cs += p.fill && p.stroke ? "B\n" : p.fill ? "f\n" : "S\n";
 }
 
 void emit_text(std::string& cs, const detail::PlacedText& t) {
@@ -161,7 +177,10 @@ void emit_text(std::string& cs, const detail::PlacedText& t) {
     cs += "BT\n/F1 " + pt(t.size_mm) + " Tf\n";
     const std::string x = pt(t.origin.x);
     const std::string y = pt(t.origin.y);
-    cs += t.rotated ? "0 1 -1 0 " : "1 0 0 1 ";
+    const std::string c = detail::format_number(t.along.x, 6);
+    const std::string s = detail::format_number(t.along.y, 6);
+    const std::string minus_s = detail::format_number(-t.along.y, 6);
+    cs += c + " " + s + " " + minus_s + " " + c + " ";
     cs += x + " " + y + " Tm\n<";
     for (const std::uint16_t g : t.glyphs) hex4(cs, g);
     cs += "> Tj\nET\n";
@@ -311,12 +330,18 @@ Expected<std::string> write_pdf(const std::vector<Sheet>& sheets,
         GState gs;
         bool text = false;
         for (const Item& item : sheet.items) {
+            if (!supported(item)) {
+                return unexpected(Error{
+                    code::kFormatUnsupported,
+                    "PDF output cannot draw colours, clipping, markers or "
+                    "bold text yet; save as SVG or PNG"});
+            }
             if (const auto* p = std::get_if<PathItem>(&item)) {
                 emit_path(cs, *p, gs);
                 continue;
             }
             Expected<detail::PlacedText> t =
-                detail::place_text(std::get<TextItem>(item), font);
+                detail::place_text(std::get<TextItem>(item));
             if (!t) return unexpected(std::move(t).error());
             for (std::size_t i = 0; i < t->glyphs.size(); ++i) {
                 t->glyphs[i] = subset.add(t->glyphs[i]);

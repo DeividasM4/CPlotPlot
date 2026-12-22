@@ -14,8 +14,8 @@
 /// `font.invalid`, never read out of range. Checksums, hinting,
 /// outlines and layout tables (kerning, GSUB/GPOS) are not read.
 ///
-/// The font is DejaVu Sans Book 2.37 (third_party/dejavu/),
-/// compiled into the library as a byte array at build time; nothing is
+/// The fonts are DejaVu Sans Book and Bold 2.37 (third_party/dejavu/),
+/// compiled into the library as byte arrays at build time; nothing is
 /// looked up on the file system at run time.
 
 #include <cplotplot/expected.hpp>
@@ -29,6 +29,12 @@
 #include <vector>
 
 namespace cplotplot {
+
+/// Weight of the built-in font.
+enum class FontWeight : std::uint8_t {
+    Regular,  ///< DejaVu Sans Book.
+    Bold,     ///< DejaVu Sans Bold.
+};
 
 /// Glyph-level metrics of one TrueType font. Immutable after parse();
 /// safe to share between threads.
@@ -133,6 +139,17 @@ private:
 /// @return The metrics; the build guarantees the font parses.
 [[nodiscard]] const FontMetrics& dejavu_sans();
 
+/// The bytes of the embedded DejaVu Sans Bold 2.37 TrueType file,
+/// unmodified.
+/// @return A view of static storage.
+[[nodiscard]] std::span<const std::uint8_t> dejavu_sans_bold_ttf() noexcept;
+
+/// The metrics of a weight of the built-in font, parsed once on first use
+/// (thread-safe static initialisation).
+/// @param weight Regular (dejavu_sans()) or bold.
+/// @return The metrics; the build guarantees both fonts parse.
+[[nodiscard]] const FontMetrics& builtin_font(FontWeight weight);
+
 /// Decode UTF-8 text for the font: strict UTF-8 (no overlong
 /// forms, surrogates, values above U+10FFFF), no control characters
 /// (U+0000..U+001F, U+007F..U+009F), and every character with a glyph in
@@ -150,8 +167,10 @@ private:
 /// is the width the writers use for alignment.
 /// @param utf8    The text (decode_text() rules).
 /// @param size_mm Font size (em) [mm].
+/// @param weight  Regular or bold.
 /// @return The width [mm], or decode_text()'s error.
-[[nodiscard]] Expected<double> text_width_mm(std::string_view utf8,
-                                             double size_mm);
+[[nodiscard]] Expected<double> text_width_mm(
+    std::string_view utf8, double size_mm,
+    FontWeight weight = FontWeight::Regular);
 
 }  // namespace cplotplot

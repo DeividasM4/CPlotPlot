@@ -15,16 +15,6 @@ PageSize landscape_size(PageFormat format) noexcept {
     return {297.0, 210.0};
 }
 
-std::vector<double> dash_pattern(const Stroke& stroke) {
-    const double d = stroke.width_mm;
-    switch (stroke.type) {
-    case LineType::Dashed: return {12.0 * d, 3.0 * d};
-    case LineType::Chain: return {24.0 * d, 3.0 * d, 0.5 * d, 3.0 * d};
-    case LineType::Continuous: break;
-    }
-    return {};
-}
-
 void PathItem::line_to(Point to) {
     segments.push_back(Segment{SegmentKind::Line, {}, {}, to});
 }
@@ -41,7 +31,7 @@ PathItem polyline(std::span<const Point> points, bool closed, Stroke stroke,
                   std::string tag) {
     PathItem p;
     p.closed = closed;
-    p.stroke = stroke;
+    p.stroke = std::move(stroke);
     p.tag = std::move(tag);
     if (points.empty()) return p;
     p.start = points.front();
@@ -101,11 +91,11 @@ bool append_arc(PathItem& path, Point centre, double radius, double a0,
     return true;
 }
 
-PathItem circle(Point centre, double radius, Stroke stroke, Paint paint,
-                std::string tag) {
+PathItem circle(Point centre, double radius, std::optional<Stroke> stroke,
+                std::optional<Color> fill, std::string tag) {
     PathItem p;
-    p.stroke = stroke;
-    p.paint = paint;
+    p.stroke = std::move(stroke);
+    p.fill = fill;
     p.tag = std::move(tag);
     p.start = centre;
     if (!(std::isfinite(radius) && radius > 0.0)) return p;

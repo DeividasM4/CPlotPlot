@@ -3,6 +3,8 @@
 | Part | Version | Licence | Used for |
 |---|---|---|---|
 | `dejavu/DejaVuSans.ttf` | 2.37, unmodified | Bitstream Vera and Arev licences, `dejavu/LICENSE` | Compiled into the library; the glyphs used are embedded in PDFs |
+| `dejavu/DejaVuSans-Bold.ttf` | 2.37, unmodified | as above | Compiled into the library; drawn in SVG and PNG |
+| `miniz/` | see `miniz/VERSION.txt` | MIT, `miniz/LICENSE` | Compiled into the library; compresses PNG files |
 | `colormaps/viridis.txt` | [BIDS/colormap](https://github.com/BIDS/colormap), `colormaps.py` | CC0, `colormaps/LICENSE-viridis.txt` | Compiled into the library |
 | `colormaps/turbo.txt` | As in matplotlib 3.11.2; by Google, 2019 | Apache 2.0, `colormaps/LICENSE-turbo.txt` | Compiled into the library |
 | `colormaps/balance.txt` | cmocean 4.0.3, unmodified | MIT, `colormaps/LICENSE-balance.txt` | Compiled into the library |
