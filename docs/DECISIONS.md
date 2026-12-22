@@ -24,6 +24,7 @@
 | D-18 | 2026-12-22 | Errors are returned as `Expected`, no exceptions | As in the existing code |
 | D-19 | 2026-12-22 | DejaVu Sans Bold as the second built-in font | The titles of the default look are bold |
 | D-20 | 2026-12-22 | Saving a figure as PDF is refused until the PDF writer has colour (milestone 2) | No file that silently looks different |
+| D-21 | 2026-12-22 | The `light` and `dark` themes as drawn in `docs/figures/` are the default look | Approved by the owner beside the reference figures; completes D-9 |
 
 ## Open (recommendation first)
 
