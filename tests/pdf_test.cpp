@@ -2,7 +2,7 @@
 /// The PDF writer read back with the test reader (pdf_test_reader.hpp, no shared code). Oracles: the
 /// cross-reference offsets found by searching the bytes, 1 mm = 72/25.4
 /// pt by hand, ISO 216 / Letter sizes, FreeType's DejaVu advance widths
-/// (font_test.cpp) for the alignment arithmetic, the pinned font bytes,
+/// (font_test.cpp) for the alignment arithmetic, the outlines of the font,
 /// and the strings of the display list through the ToUnicode CMap.
 
 #include <cplotplot/version.hpp>
@@ -11,6 +11,7 @@
 #include <cplotplot/pdf.hpp>
 
 #include "pdf_test_reader.hpp"
+#include "sfnt_test_reader.hpp"
 
 #include <doctest/doctest.h>
 
@@ -231,7 +232,7 @@ TEST_CASE("pdf: text through ToUnicode and the alignment arithmetic") {
                                                     "/Contents "));
     const std::string type0 = t::object(d, 4);
     CHECK(type0.find("/Subtype /Type0") != std::string::npos);
-    CHECK(type0.find("/BaseFont /DejaVuSans") != std::string::npos);
+    CHECK(type0.find("+DejaVuSans ") != std::string::npos);
     CHECK(type0.find("/Encoding /Identity-H") != std::string::npos);
     const auto map = t::to_unicode(t::stream(d, t::dict_ref(type0,
                                                            "/ToUnicode ")));
@@ -271,7 +272,7 @@ TEST_CASE("pdf: text through ToUnicode and the alignment arithmetic") {
     CHECK(cs.find("/F1 9.9213 Tf") != std::string::npos);
 }
 
-TEST_CASE("pdf: font objects embed the full DejaVu Sans with W widths") {
+TEST_CASE("pdf: font objects embed the glyphs used, with W widths") {
     const t::PdfDoc d = t::read_pdf(write(sample()));
     const std::string cid = t::object(d, 5);
     CHECK(cid.find("/Subtype /CIDFontType2") != std::string::npos);
@@ -297,26 +298,49 @@ TEST_CASE("pdf: font objects embed the full DejaVu Sans with W widths") {
             }
         }
     }
-    // Ø 1612, µ 1303, W 2025 font units of 2048 (FreeType).
-    const FontMetrics& f = dejavu_sans();
-    CHECK(w.at(f.glyph(U'\u00D8')) == 787.109375);
-    CHECK(w.at(f.glyph(U'\u00B5')) == 636.230469);
-    CHECK(w.at(f.glyph(U'W')) == doctest::Approx(988.769531).epsilon(1e-12));
+    // Codes count up in order of first use. Ø 1612, µ 1303, W 2025 font
+    // units of 2048 (FreeType).
+    const std::u32string order = U"Ø 25.4′µmAW";
+    CHECK(w.at(1) == 787.109375);
+    CHECK(w.at(8) == 636.230469);
+    CHECK(w.at(11) == doctest::Approx(988.769531).epsilon(1e-12));
     CHECK(w.size() == 11);  // Ø space 2 5 . 4 ′ µ m A W
     const std::string desc = t::object(d, t::dict_ref(cid, "/FontDescriptor "));
     CHECK(desc.find("/Type /FontDescriptor") != std::string::npos);
-    CHECK(desc.find("/FontName /DejaVuSans") != std::string::npos);
+    // One name in all three objects: six capitals, plus sign, font name.
+    const std::size_t name_at = desc.find("/FontName /") + 11;
+    const std::string name = desc.substr(name_at, 17);
+    for (std::size_t i = 0; i < 6; ++i) {
+        CHECK((name[i] >= 'A' && name[i] <= 'Z'));
+    }
+    CHECK(name.substr(6) == "+DejaVuSans");
+    CHECK(cid.find("/BaseFont /" + name + " ") != std::string::npos);
+    CHECK(t::object(d, 4).find("/BaseFont /" + name + " ") !=
+          std::string::npos);
     // Ascent 1901, Descent -483, CapHeight 1493 in 1/1000 em.
     CHECK(desc.find("/Ascent 928.222656") != std::string::npos);
     CHECK(desc.find("/Descent -235.839844") != std::string::npos);
     CHECK(desc.find("/CapHeight 729.003906") != std::string::npos);
     const std::size_t ff = t::dict_ref(desc, "/FontFile2 ");
     const std::string ttf = t::stream(d, ff);
+    CHECK(t::dict_uint(t::object(d, ff), "/Length1 ") == ttf.size());
+    t::check_sfnt(ttf);
+    // Each code draws its character: the outline is the full font's. None
+    // of these characters is built from others.
     const auto ref = dejavu_sans_ttf();
-    CHECK(ttf.size() == ref.size());
-    CHECK(ttf == std::string(reinterpret_cast<const char*>(ref.data()),
-                             ref.size()));
-    CHECK(t::dict_uint(t::object(d, ff), "/Length1 ") == ref.size());
+    const t::SfntTables full =
+        t::sfnt_tables(std::string(ref.begin(), ref.end()));
+    const t::SfntTables sub = t::sfnt_tables(ttf);
+    CHECK(t::be16(sub.at("maxp"), 4) == 1 + order.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const std::uint16_t g = dejavu_sans().glyph(order[i]);
+        std::string want = t::outline(full, g);
+        REQUIRE(t::component_positions(want).empty());
+        want.resize((want.size() + 3) / 4 * 4);
+        CHECK(t::outline(sub, i + 1) == want);
+        CHECK(t::metrics(sub, i + 1) == t::metrics(full, g));
+    }
+    CHECK(d.bytes.size() < 12000);  // 762 kB with the full font
 }
 
 TEST_CASE("pdf: byte-identical output, also from concurrent threads") {

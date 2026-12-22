@@ -30,6 +30,7 @@ independent from then on (DECISIONS, D-3).
 | `sheet.hpp` | The display list: paths of lines and cubic curves, one-line texts, arcs and circles |
 | `font.hpp` | TrueType metrics reader, the built-in DejaVu Sans, UTF-8 checks |
 | `svg.hpp`, `pdf.hpp` | The two writers |
+| `src/font_subset.*` | Cuts the font down to the glyphs a PDF uses (private, added later) |
 | `expected.hpp`, `error.hpp`, `assert.hpp` | Error handling |
 
 They were written for technical drawings. Plots need more:
@@ -45,7 +46,7 @@ They were written for technical drawings. Plots need more:
 | SVG that looks right without DejaVu installed (the font is only named) | milestone 1 |
 | Bold or another typeface (one font only) | milestone 1, if the style needs it |
 | Images | milestone 2 |
-| PDF compression and font subsets (each PDF with text carries the whole 757 kB font) | milestone 2 |
+| PDF compression | milestone 2 |
 
 `Sheet` keeps its name until milestone 1, which reworks it and may rename
 it.

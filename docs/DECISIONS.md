@@ -13,6 +13,7 @@
 | D-7 | 2026-12-22 | CI runs on Linux only; the owner tests Windows locally | As in Akymon |
 | D-8 | 2026-12-22 | The repository is public | Owner's choice |
 | D-9 | 2026-12-22 | The default look is ImPlot's, with a light version for papers and documents; `docs/style/` is the target. Final details are approved in milestone 1 | The owner likes the look of Akymon's windows |
+| D-10 | 2026-12-22 | PDFs embed only the glyphs they use, with hinting kept | About 98 % smaller; without hinting small text could look softer in some viewers |
 
 ## Open (recommendation first)
 

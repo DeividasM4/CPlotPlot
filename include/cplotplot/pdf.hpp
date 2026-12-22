@@ -7,10 +7,11 @@
 /// `/Rotate`), objects in a fixed order with a classic cross-reference
 /// table, content streams uncompressed. Coordinates are written in points
 /// (1 mm = 72 / 25.4 pt) with at most 4 decimals. Text uses one `Type0`
-/// font (`CIDFontType2`, `Identity-H`, CID = glyph id) with the embedded
-/// DejaVu Sans file as `FontFile2` (full, unmodified), `W` widths of the
-/// glyphs used and a `ToUnicode` CMap, so text search and copy work. The
-/// font objects are written only when a sheet has text.
+/// font (`CIDFontType2`, `Identity-H`) with a subset of DejaVu Sans as
+/// `FontFile2`: only the glyphs used, numbered in order of first use
+/// (CID = that number), outlines and hinting unchanged. `W` widths and a
+/// `ToUnicode` CMap of the same glyphs make text search and copy work.
+/// The font objects are written only when a sheet has text.
 ///
 /// Output is a pure function of the arguments and the build (the
 /// `/Producer` names the CPlotPlot version): no clock, no locale, no random
