@@ -34,7 +34,7 @@ legends.
 matplotlib version and the owner prefers or accepts the new ones: a spot
 diagram, an MTF plot, a POP image.
 
-## 3. More 2D (built 2026-12-22, tested on Linux; Windows test pending)
+## 3. More 2D (done 2026-12-22, tested on Linux and Windows)
 Bar (grouped, stacked, horizontal), histogram, polar axes; lines across a
 panel and legends below it.
 
