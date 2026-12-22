@@ -7,7 +7,7 @@ CI and on Windows by the owner.
 - [x] SVG and PDF writers, font reader and tests, independent of Akymon
 - [x] CMake build and documents
 - [x] CI green on Linux
-- [ ] Tests pass on the owner's Windows machine
+- [x] Tests pass on the owner's Windows machine
 
 ## 1. First figures
 Figure and Axes, layout, themes, line and scatter, SVG and PNG.
