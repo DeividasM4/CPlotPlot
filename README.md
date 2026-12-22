@@ -26,6 +26,14 @@ auto saved = fig.save("mtf.pdf");
     cmake --build build --config Release
     ctest --test-dir build -C Release --output-on-failure
 
+To test on Windows, in PowerShell with Visual Studio 2022:
+
+```powershell
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DCPLOTPLOT_WERROR=ON
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
 As part of another CMake project:
 
 ```cmake
