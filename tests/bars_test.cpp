@@ -464,6 +464,16 @@ TEST_CASE("axvline: texts of lines close to each other") {
     // The same input gives the same places.
     CHECK(*write_svg(marks(many)) == *write_svg(full));
 
+    // Between two lines it would seem to belong to the one on its left: it
+    // rather crosses the next line. Without a line there it goes left.
+    const auto places = [](const Sheet& s) {
+        const Rect r = bounds(texts(s, "rule-text").at(0));
+        const Rect f = frame(s);
+        return r.x > f.x + 0.5 * f.width;
+    };
+    CHECK(places(marks({{50, "bbb"}, {53, ""}, {40, ""}})));
+    CHECK_FALSE(places(marks({{50, "bbb"}, {53, ""}, {10, ""}})));
+
     // Lines at the edges, and closer together than their texts are wide.
     many.clear();
     for (int i = 0; i <= 100; i += 4) {

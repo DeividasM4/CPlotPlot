@@ -813,10 +813,21 @@ public:
         }
         const double x = b.x + t * b.width;
         const double first = std::max(top - gap - row, b.y);
+        // Left of its line and right of another one, a text seems to belong
+        // to the other: rather cross a line on the usual side.
+        double unclear = 0.0;
+        for (const Series& other : series) {
+            if (other.kind != SeriesKind::Rule || other.horizontal) continue;
+            const double away =
+                x - b.x - p.x.place(other.x[0]) * b.width;
+            if (away > 1e-6 && away < w + 2.0 * gap + 2.0 * em) {
+                unclear = 6.0 * row;
+            }
+        }
         for (int k = 0; k < kTextRows; ++k) {
             const double down = k * (row + 0.3 * em);
             consider(x + gap, first - down, down);
-            consider(x - gap - w, first - down, down);
+            consider(x - gap - w, first - down, down + unclear);
         }
         // No side has room for it: on the line.
         const double on = std::clamp(x - 0.5 * w, b.x, right - w);
