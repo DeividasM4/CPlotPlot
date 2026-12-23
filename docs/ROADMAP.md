@@ -41,7 +41,7 @@ panel and legends below it.
 **Done when** histogram counts match an independent count, including values
 on the bin edges, and polar labels do not collide at small sizes.
 
-## 4. 3D surface (built, waits for the owner's Windows test)
+## 4. 3D surface (done 2026-12-23, tested on Linux and Windows)
 `plot_surface` with view angles, colour map, axes box and labels, drawn back
 to front on the CPU.
 
