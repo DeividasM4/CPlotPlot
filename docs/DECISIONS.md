@@ -46,6 +46,13 @@
 | D-40 | 2026-12-22 | At most 120 x 120 cells per surface, by taking every k-th row and column; `max_cells` changes it. Limits come from all data | Keeps an SVG near 2 MB. A spike between the rows taken can be missed |
 | D-41 | 2026-12-22 | Every cell has a 0.15 mm outline in its own colour | Viewers show the background between cells otherwise |
 | D-42 | 2026-12-23 | `max_cells = kAllCells` draws every cell of the data; the default stays at 120 | Asked for by the owner; the file size is then up to the caller |
+| D-43 | 2026-12-23 | `fig.suptitle()`: one bold title of 12 pt above all panels, in line with the leftmost one; the panels give the room. Broken into lines at the page width | Panels keep their own titles. Approved by the owner: the feature; look to be confirmed |
+| D-44 | 2026-12-23 | `fig.note()`: small muted text below everything; the page gets higher by its room | A long note must not make the plot smaller. Approved by the owner: the feature; look to be confirmed |
+| D-45 | 2026-12-23 | `axvspan()` and `axhspan()`: above images, below grid, bars and lines, muted colour at 20 %. An infinite end reaches the edge of the panel, and such a band does not change the limits; one with two ends counts like data | "Everything above 8" must not need or change the limits. Approved by the owner: the feature; look to be confirmed |
+| D-46 | 2026-12-23 | `.hollow` draws the outline of a marker, 1 pt wide and inside its size; the inside is transparent. `Marker::Star` | A second meaning for the same shape and colour. Approved by the owner: the feature; look to be confirmed |
+| D-47 | 2026-12-23 | `pcolormesh()`: x and y per column and row (centres or edges), or per value for slanted grids. Free scaling, y runs up, limits end at the cells | matplotlib's name and habits. Approved by the owner |
+| D-48 | 2026-12-23 | Uneven and slanted cells are stored as one image, never as shapes: exact where the edges have a common raster of at most 2048 steps, else with pixels of 0.04 mm, at most 4096 per side | No gaps between cells in any viewer, also with opacity, and small files: 257 x 257 slanted cells over a full 150 x 120 mm page take 1.2 MB as SVG and 0.8 MB as PDF (2.7 and 1.7 MB for pure noise) instead of an estimated 8 MB as SVG shapes. To be confirmed by the owner |
+| D-49 | 2026-12-23 | Own tick texts that would touch below a panel are turned like names of bars, by 45 or 90 degrees, and left out where even that is too tight | They were drawn over each other, against SPEC ("never overlap"). To be confirmed by the owner |
 
 ## Open (recommendation first)
 

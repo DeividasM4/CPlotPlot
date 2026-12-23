@@ -45,6 +45,11 @@ matplotlib, the script, and the two style files with every colour and size.
   its outer edges, opaque cells without mesh lines, no light or shadow.
   Numbers stay upright; long labels run along their axis, short ones such
   as "x" stay upright. Numbers give way before labels do in small panels.
+- Title of the figure: bold, 12 pt, in line with the leftmost panel. Note:
+  8 pt, muted, at the left edge of the page.
+- Bands: the muted colour at 20 % unless given, without an outline.
+- Hollow markers: an outline of 1 pt, thinner in small ones, and as large
+  from edge to edge as the filled marker.
 - Read-outs: a small grey name above a large bold value.
 - Text never below 7 pt at the figure's final size.
 

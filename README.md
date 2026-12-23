@@ -4,7 +4,8 @@ A plotting library for C++20. It writes figures to SVG, PDF and PNG files,
 with no Python, GPU or window system.
 
 **Status:** early. Line and scatter plots, bar charts, histograms, polar
-plots, 3D surfaces, images with colour bars, linear and log axes, panels of
+plots, 3D surfaces, images with colour bars, also with uneven or slanted
+cells, linear and log axes, panels of
 different sizes, legends and two themes work and write SVG, PDF and PNG.
 See [the roadmap](docs/ROADMAP.md) for what comes next.
 
@@ -67,6 +68,34 @@ counts.axvline(limit, {.dash = Dash::dashed(), .text = "Limit"});
 PolarAxes& polar = fig.polar(1, 3, 2);
 polar.plot(theta, r);
 ```
+
+A title for the whole figure, a note below it, and shaded bands. An infinite
+end is open: the band reaches the edge of the panel and leaves the limits
+alone:
+
+```cpp
+ax.axvspan(2, 4, {.label = "Window"});
+ax.axhspan(0.8, INFINITY, {.label = "Too high", .color = rgb(0xB83A44)});
+ax.plot(x, y, {.marker = Marker::Circle, .hollow = true});
+fig.suptitle("Two runs");
+fig.note("Long notes are broken into lines; the page grows for them.");
+```
+
+An image with columns and rows of different sizes, also on log axes, and one
+on a slanted or curved grid. x and y are the centres, or the edges if there
+is one more of each:
+
+```cpp
+ax.pcolormesh(frequencies, times, values);
+ax.set_xscale(Scale::Log);
+
+other.pcolormesh(xs, ys, values, rows, columns);  // a point per value
+other.set_aspect(Aspect::Equal);
+```
+
+Such images are stored as pixels, which show no gaps between the cells and
+keep files small. Edges on a common raster are exact; others are placed with
+pixels of 0.04 mm (1/4096 of a side longer than 164 mm).
 
 `.stacked = true` puts bars on the ones before, `barh()` draws them from left
 to right, and `histogram()` returns the counts without a figure.
