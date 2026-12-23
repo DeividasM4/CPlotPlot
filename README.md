@@ -16,6 +16,7 @@ See [the roadmap](docs/ROADMAP.md) for what comes next.
 | ![](docs/figures/bars_light.png) | ![](docs/figures/bars_dark.png) |
 | ![](docs/figures/polar_light.png) | ![](docs/figures/polar_dark.png) |
 | ![](docs/figures/surface_light.png) | ![](docs/figures/surface_dark.png) |
+| ![](docs/figures/annotated_light.png) | ![](docs/figures/annotated_dark.png) |
 | ![](docs/figures/beam_profile_turbo_light.png) | ![](docs/figures/beam_profile_turbo_dark.png) |
 
 [examples/reference_figures.cpp](examples/reference_figures.cpp) draws

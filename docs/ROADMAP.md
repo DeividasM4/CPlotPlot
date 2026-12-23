@@ -56,9 +56,9 @@ What the first user's exports still needed, D-43 to D-49:
 - [x] hollow markers and a star
 - [x] `pcolormesh` for uneven cells, log axes and slanted grids
 - [x] own tick texts are turned where they would touch
-- [ ] the owner confirms the look
-- [ ] tests pass on the owner's Windows machine
+- [x] the owner has approved the look
+- [x] tests pass on the owner's Windows machine
 
 ## 5. Add-on and Akymon
 Spot diagram, ray fan and layout helpers. Akymon's graph export switches
-over after Akymon 1.0; that work is planned in Akymon's repository.
+over now; that work is done in Akymon's repository.

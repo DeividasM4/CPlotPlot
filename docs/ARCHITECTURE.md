@@ -90,6 +90,6 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
 - The page is as high as asked for, plus the note.
 
 ## Use from Akymon
-Akymon keeps ImPlot in its windows. After Akymon 1.0 its graph export can
-build a CPlotPlot figure instead of starting Python. Optics plots live in
+Akymon keeps ImPlot in its windows. Its graph export
+builds CPlotPlot figures instead of starting Python. Optics plots live in
 the add-on `cplotplot_optics` or in Akymon, never in the core.
