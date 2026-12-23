@@ -9,6 +9,9 @@
 
 namespace cplotplot::detail {
 
+/// Most intervals between ticks on an axis.
+inline constexpr int kMaxIntervals = 9;
+
 /// Ticks of one axis, in ascending order.
 struct Ticks {
     std::vector<double> at;           ///< Values with a number.
