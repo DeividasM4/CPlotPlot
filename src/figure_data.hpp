@@ -4,6 +4,7 @@
 
 #include <cplotplot/figure.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -20,6 +21,7 @@ enum class SeriesKind : std::uint8_t {
     Bars,       ///< bar() or barh().
     Histogram,  ///< hist(); y holds the values.
     Rule,       ///< axvline(): x holds its place; axhline(): y does.
+    Band,       ///< axvspan(): x holds both ends; axhspan(): y does.
 };
 
 /// One call of plot(), scatter(), bar(), hist() or the like.
@@ -43,15 +45,19 @@ struct Series {
     bool density{false};
     bool outline{false};
     std::string text;  ///< Beside a rule.
+    bool hollow{false};  ///< Only the outline of the markers.
 };
 
-/// One call of imshow().
+/// One call of imshow() or pcolormesh().
 struct ImagePlot {
     std::vector<double> values;
     int rows{0}, columns{0};
     ImageOptions options;
+    bool mesh{false};     ///< From pcolormesh(), with x and y.
+    bool slanted{false};  ///< x and y per value, not per column and row.
+    std::vector<double> x{}, y{};
 
-    /// The edges, also when the user gave none.
+    /// The edges, also when the user gave none. Not for a mesh.
     [[nodiscard]] Extent extent() const {
         if (options.extent) return *options.extent;
         const double right = columns - 0.5, last = rows - 0.5;
@@ -84,7 +90,10 @@ struct Axes::Data {
     std::optional<LegendOptions> legend;
 
     [[nodiscard]] bool equal() const {
-        return aspect ? *aspect == Aspect::Equal : !images.empty();
+        return aspect ? *aspect == Aspect::Equal
+                      : std::ranges::any_of(images, [](const ImagePlot& i) {
+                            return !i.mesh;
+                        });
     }
     [[nodiscard]] bool grid_shown() const {
         return grid.value_or(images.empty());
@@ -137,6 +146,7 @@ struct Figure::Data {
     std::vector<std::unique_ptr<Axes3D>> space;
     std::vector<std::pair<Cell, std::vector<Readout>>> readouts;
     std::optional<FigureLegendOptions> legend;
+    std::string suptitle, note;
 };
 
 }  // namespace cplotplot

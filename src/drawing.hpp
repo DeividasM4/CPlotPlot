@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -20,6 +21,11 @@ namespace cplotplot::detail {
 inline constexpr double kMmPerPt = 25.4 / 72.0;
 /// Depth of letters below the baseline, as a fraction of the font size.
 inline constexpr double kDescent = 0.236;
+/// Tips of a star to its middle, relative to half the marker's width: it
+/// then covers about as much as the other shapes.
+inline constexpr double kStarSize = 1.4;
+/// Inner to outer corners of a pentagram: sin 18° / sin 54°.
+inline constexpr double kStarWaist = 0.38196601125010515;
 inline double capital(double size_mm) {
     const FontMetrics& f = dejavu_sans();
     return size_mm * f.cap_height() / f.units_per_em();
@@ -41,6 +47,7 @@ struct Entry {
     double marker_size_pt{4.5};
     bool line{true};
     bool patch{false};  ///< A filled rectangle; no line, no marker.
+    bool hollow{false};  ///< Only the outline of the marker.
 
     friend bool operator==(const Entry&, const Entry&) = default;
 };
@@ -82,6 +89,7 @@ inline PathItem filled(PathItem p, Color c, std::string tag) {
 }
 
 /// The shape of a marker of a given width.
+/// @param line_width Of the strokes of a plus or cross.
 inline PathItem marker_shape(Marker marker, double size, Color color,
                              double line_width) {
     const double r = 0.5 * size;
@@ -106,10 +114,64 @@ inline PathItem marker_shape(Marker marker, double size, Color color,
     }
     case Marker::Plus: return plus(1.0, 0.0);
     case Marker::Cross: return plus(std::sqrt(0.5), std::sqrt(0.5));
+    case Marker::Star: {
+        // The sides of a pentagram lie on five straight lines.
+        std::vector<Point> p;
+        for (int k = 0; k < 10; ++k) {
+            const double a = std::numbers::pi * (0.5 + 0.2 * k);
+            const double d = kStarSize * r * (k % 2 == 0 ? 1.0 : kStarWaist);
+            p.push_back({d * std::cos(a), d * std::sin(a)});
+        }
+        return closed(p);
+    }
     case Marker::Circle:
     case Marker::None: break;
     }
     return circle({0.0, 0.0}, r, std::nullopt, color, "");
+}
+
+/// The outline of a marker, as large from edge to edge as the filled one.
+/// A plus and a cross have no inside and stay as they are.
+/// @param edge Width of the outline; less in shapes that it would fill.
+inline PathItem hollow_marker(Marker marker, double size, Color color,
+                              double line_width, double edge) {
+    PathItem p = marker_shape(marker, size, color, line_width);
+    const double r = 0.5 * size;
+    // All sides of these shapes are equally far from one point: moving them
+    // inwards by half the outline makes the shape smaller around it.
+    Point middle{};
+    double reach = r;  // from the point to each side
+    switch (marker) {
+    case Marker::None:
+    case Marker::Plus:
+    case Marker::Cross: return p;
+    case Marker::Circle:
+    case Marker::Square: break;
+    case Marker::Triangle:
+        // Base and height 2 r, sides sqrt(5) r: area / half the outline.
+        reach = 2.0 * r / (1.0 + std::sqrt(5.0));
+        middle.y = reach - r;
+        break;
+    case Marker::Diamond: reach = 1.25 * r * std::sqrt(0.5); break;
+    case Marker::Star:
+        reach = kStarSize * r * std::sin(0.1 * std::numbers::pi);
+        break;
+    }
+    edge = std::min(edge, 0.6 * reach);
+    const double k = 1.0 - 0.5 * edge / reach;
+    auto inwards = [&](Point& q) {
+        q = {middle.x + k * (q.x - middle.x), middle.y + k * (q.y - middle.y)};
+    };
+    inwards(p.start);
+    for (Segment& s : p.segments) {
+        inwards(s.c1);
+        inwards(s.c2);
+        inwards(s.to);
+    }
+    p.fill.reset();
+    p.stroke = Stroke{.width_mm = edge, .color = color,
+                      .join = LineJoin::Miter};
+    return p;
 }
 
 inline Stroke line_stroke(double width_pt, Color color, const Dash& dash) {
@@ -154,6 +216,15 @@ public:
                               std::move(tag));
         p.snap = true;
         sheet_.items.emplace_back(std::move(p));
+    }
+
+    /// The shape of a series' or legend entry's marker.
+    [[nodiscard]] PathItem marker(Marker shape, double size_mm, Color color,
+                                  double line_width_mm, bool hollow) const {
+        if (!hollow) return marker_shape(shape, size_mm, color, line_width_mm);
+        return hollow_marker(shape, size_mm, color, line_width_mm,
+                             std::min(theme_.marker_edge_width_pt * kMmPerPt,
+                                      0.2 * size_mm));
     }
 
     // ---- Legends ---------------------------------------------------------
@@ -215,8 +286,8 @@ public:
             }
             if (e.marker != Marker::None && !e.patch) {
                 sheet_.items.emplace_back(MarkerItem{
-                    marker_shape(e.marker, e.marker_size_pt * kMmPerPt,
-                                 e.color, e.line_width_pt * kMmPerPt),
+                    marker(e.marker, e.marker_size_pt * kMmPerPt, e.color,
+                           e.line_width_pt * kMmPerPt, e.hollow),
                     {{x + b.em, y}}, {}, "legend-marker"});
             }
             text({x + 2.8 * b.em, y}, theme_.legend_size_pt, e.label,
@@ -234,7 +305,7 @@ public:
                            marker_scale *
                                e.marker_size_pt.value_or(
                                    theme_.marker_size_pt),
-                           e.line, e.patch});
+                           e.line, e.patch, e.hollow});
         }
         return out;
     }
@@ -253,7 +324,9 @@ public:
                         s.marker_size_pt.value_or(theme_.marker_size_pt),
                     s.line,
                     s.kind == SeriesKind::Bars ||
-                        (s.kind == SeriesKind::Histogram && !s.outline)};
+                        s.kind == SeriesKind::Band ||
+                        (s.kind == SeriesKind::Histogram && !s.outline),
+                    s.hollow};
             if (std::find(out.begin(), out.end(), e) == out.end()) {
                 out.push_back(std::move(e));
             }

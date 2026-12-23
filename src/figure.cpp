@@ -32,6 +32,7 @@ Series curve(std::span<const double> x, std::span<const double> y,
     s.marker = o.marker;
     s.marker_size_pt = o.marker_size_pt;
     s.opacity = o.opacity;
+    s.hollow = o.hollow;
     return s;
 }
 
@@ -45,6 +46,7 @@ Series points(std::span<const double> x, std::span<const double> y,
     s.marker = o.marker;
     s.marker_size_pt = o.marker_size_pt;
     s.opacity = o.opacity;
+    s.hollow = o.hollow;
     s.line = false;
     return s;
 }
@@ -78,6 +80,40 @@ Series rule(double at, const LineOptions& o, bool horizontal) {
     s.text = o.text;
     s.horizontal = horizontal;
     return s;
+}
+
+Series band(double first, double last, const SpanOptions& o,
+            bool horizontal) {
+    Series s;
+    s.kind = SeriesKind::Band;
+    (horizontal ? s.y : s.x) = {first, last};
+    s.label = o.label;
+    s.color = o.color;
+    s.opacity = o.opacity;
+    s.horizontal = horizontal;
+    return s;
+}
+
+/// Sizes beyond an int match nothing and are reported on save.
+int count(std::size_t n) {
+    return static_cast<int>(std::min<std::size_t>(n, 1u << 30));
+}
+
+ImagePlot mesh(std::span<const double> x, std::span<const double> y,
+               std::span<const double> values, int rows, int columns,
+               bool slanted, const MeshOptions& o) {
+    ImagePlot im;
+    im.values = copy(values);
+    im.rows = rows;
+    im.columns = columns;
+    im.options.cmap = o.cmap;
+    im.options.scale = o.scale;
+    im.options.opacity = o.opacity;
+    im.mesh = true;
+    im.slanted = slanted;
+    im.x = copy(x);
+    im.y = copy(y);
+    return im;
 }
 
 /// The path as UTF-8 for a message.
@@ -158,9 +194,31 @@ void Axes::axhline(double y, const LineOptions& o) {
     data_->series.push_back(rule(y, o, true));
 }
 
+void Axes::axvspan(double first, double last, const SpanOptions& o) {
+    data_->series.push_back(band(first, last, o, false));
+}
+void Axes::axhspan(double first, double last, const SpanOptions& o) {
+    data_->series.push_back(band(first, last, o, true));
+}
+
 void Axes::imshow(std::span<const double> values, int rows, int columns,
                   const ImageOptions& options) {
     data_->images.push_back({copy(values), rows, columns, options});
+}
+
+void Axes::pcolormesh(std::span<const double> x, std::span<const double> y,
+                      std::span<const double> values, const MeshOptions& o) {
+    // One value fewer than edges in both directions, else centres.
+    const bool edges = x.size() > 1 && y.size() > 1 &&
+                       values.size() == (x.size() - 1) * (y.size() - 1);
+    const std::size_t less = edges ? 1 : 0;
+    data_->images.push_back(mesh(x, y, values, count(y.size() - less),
+                                 count(x.size() - less), false, o));
+}
+void Axes::pcolormesh(std::span<const double> x, std::span<const double> y,
+                      std::span<const double> values, int rows, int columns,
+                      const MeshOptions& o) {
+    data_->images.push_back(mesh(x, y, values, rows, columns, true, o));
 }
 
 void Axes::colorbar(const ColorbarOptions& options) {
@@ -241,10 +299,6 @@ void Axes3D::plot_surface(std::span<const double> x,
                           std::span<const double> y,
                           std::span<const double> z,
                           const SurfaceOptions& o) {
-    // Sizes beyond an int do not match z and are reported on save.
-    auto count = [](std::size_t n) {
-        return static_cast<int>(std::min<std::size_t>(n, 1u << 30));
-    };
     plot_->surfaces.push_back({copy(x), copy(y), copy(z), count(y.size()),
                                count(x.size()), true, o});
 }
@@ -392,6 +446,11 @@ AxesGrid Figure::subplots(int rows, int columns, const GridOptions& options) {
 void Figure::legend(const FigureLegendOptions& options) {
     data_->legend = options;
 }
+
+void Figure::suptitle(std::string text) {
+    data_->suptitle = std::move(text);
+}
+void Figure::note(std::string text) { data_->note = std::move(text); }
 
 Expected<Sheet> Figure::to_sheet() const { return FigureLayout::run(*this); }
 

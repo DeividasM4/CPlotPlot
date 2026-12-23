@@ -10,9 +10,11 @@
 #include "drawing.hpp"
 #include "figure_data.hpp"
 #include "limits.hpp"
+#include "mesh.hpp"
 #include "polar.hpp"
 #include "space.hpp"
 #include "ticks.hpp"
+#include "wrap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +36,8 @@ using namespace detail;
 constexpr double kTolerance = 0.01;
 /// Smallest side of a plotting area that is still drawn [mm].
 constexpr double kMinPanel = 2.0;
+/// From one line of a title or note to the next, relative to its size.
+constexpr double kLineStep = 1.35;
 
 Unexpected<Error> invalid(std::string message) {
     return unexpected(Error{code::kFigureInvalid, std::move(message)});
@@ -48,13 +52,21 @@ struct Axis {
     bool whole{false};   ///< Counts pixels: ticks at whole numbers only.
     /// Names of bars, at 0, 1, 2 and so on; null: numbers.
     const std::vector<std::string>* names{nullptr};
-    int angle{0};  ///< Of names below the panel: 0, 45 or 90 degrees.
+    /// Of names and own ticks below the panel: 0, 45 or 90 degrees.
+    int angle{0};
 
     [[nodiscard]] double place(double v) const {
         if (scale == Scale::Log) {
             if (!(v > 0.0)) return std::numeric_limits<double>::quiet_NaN();
+            return place_scaled(std::log10(v));
+        }
+        return place_scaled(v);
+    }
+    /// The same for a value whose logarithm is taken on a log axis.
+    [[nodiscard]] double place_scaled(double v) const {
+        if (scale == Scale::Log) {
             const double a = std::log10(first);
-            return (std::log10(v) - a) / (std::log10(last) - a);
+            return (v - a) / (std::log10(last) - a);
         }
         return (v - first) / (last - first);
     }
@@ -68,6 +80,7 @@ struct Axis {
 
 struct Panel {
     std::vector<detail::ColorMapper> mappers;  ///< One per image.
+    std::vector<std::optional<detail::CellGrid>> meshes;  ///< Likewise.
     std::optional<Bar> bar;
     std::vector<Color> colors;  ///< One per series, with its opacity.
     detail::BarPlan bars;
@@ -91,11 +104,16 @@ public:
                     bool horizontal) const {
         const double low = std::min(a.first, a.last);
         const double high = std::max(a.first, a.last);
+        const double em = theme_.tick_size_pt * kMmPerPt;
         if (s.ticks) {
             a.ticks = own_ticks(s, low, high);
+            a.angle = 0;
+            // Texts that would touch are turned, as names of bars are.
+            if (horizontal && crowded(a, length, em, 0.25)) {
+                turn_texts(a, length, em);
+            }
             return;
         }
-        const double em = theme_.tick_size_pt * kMmPerPt;
         if (a.names != nullptr) {
             name_ticks(a, length, em, horizontal);
             return;
@@ -145,6 +163,32 @@ public:
         }
     }
 
+    /// Turn the texts of ticks at any places. Those that do not fit beside
+    /// the last one even then are left out.
+    static void turn_texts(Axis& a, double length, double em) {
+        const double line = 1.15 * em;  // from one line of text to the next
+        const std::size_t n = a.ticks.at.size();
+        std::vector<std::pair<double, std::size_t>> along;
+        for (std::size_t i = 0; i < n; ++i) {
+            along.emplace_back(a.place(a.ticks.at[i]) * length, i);
+        }
+        std::ranges::sort(along);
+        double least = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 1; i < n; ++i) {
+            least = std::min(least, along[i].first - along[i - 1].first);
+        }
+        a.angle = least * std::sqrt(0.5) >= line ? 45 : 90;
+        if (a.angle == 45) return;
+        double last = -std::numeric_limits<double>::infinity();
+        for (const auto& [x, i] : along) {
+            if (x - last < line) {
+                a.ticks.labels[i].clear();
+            } else {
+                last = x;
+            }
+        }
+    }
+
     /// Room that a number or name below the panel takes: down from its
     /// tick, and to the left and right of it.
     struct Hang {
@@ -171,14 +215,17 @@ public:
         return down;
     }
 
-    static bool crowded(const Axis& a, double length, double em) {
+    /// Whether texts below the panel stand closer than @p gap times the
+    /// font size.
+    static bool crowded(const Axis& a, double length, double em,
+                        double gap = 0.8) {
         double end = -std::numeric_limits<double>::infinity();
         const std::size_t n = a.ticks.at.size();
         for (std::size_t i = 0; i < n; ++i) {
             const std::size_t k = a.first < a.last ? i : n - 1 - i;
             const double x = a.place(a.ticks.at[k]) * length;
             const double w = 0.5 * width(a.ticks.labels[k], em);
-            if (x - w < end + 0.8 * em) return true;
+            if (x - w < end + gap * em) return true;
             end = x + w;
         }
         return false;
@@ -299,6 +346,18 @@ public:
         item.clip = b;
         item.tag = "image";
         sheet_.items.emplace_back(std::move(item));
+    }
+
+    /// The part of an image with cells of any size inside the panel.
+    void draw_cells(const Panel& p, const ImagePlot& image,
+                    const detail::CellGrid& mesh,
+                    const detail::ColorMapper& mapper) {
+        detail::CellGrid placed = mesh;
+        for (double& v : placed.x) v = p.x.place_scaled(v);
+        for (double& v : placed.y) v = p.y.place_scaled(v);
+        if (auto item = detail::draw_mesh(image, placed, mapper, p.box)) {
+            sheet_.items.emplace_back(std::move(*item));
+        }
     }
 
     /// The visible cells of an image along one axis, counted from the left
@@ -423,7 +482,8 @@ public:
         const double size =
             s.marker_size_pt.value_or(theme_.marker_size_pt) * kMmPerPt;
         MarkerItem m;
-        m.shape = marker_shape(s.marker, size, color, line_pt * kMmPerPt);
+        m.shape = marker(s.marker, size, color, line_pt * kMmPerPt,
+                         s.hollow);
         m.clip = p.box;
         m.tag = "points";
         const Rect area = grown(p.box, size);
@@ -464,6 +524,32 @@ public:
     static double reach(const Axis& a, double v) {
         const double t = a.place(v);
         return std::isfinite(t) ? t : (a.first < a.last ? 0.0 : 1.0);
+    }
+
+    /// Fraction along an axis of an end of a band; one that is infinite, or
+    /// not above zero on a log axis, is at the edge of the panel.
+    static double band_end(const Axis& a, double v) {
+        if (std::isinf(v)) {
+            return (v > 0.0) == (a.first < a.last) ? 1.0 : 0.0;
+        }
+        return std::clamp(reach(a, v), 0.0, 1.0);
+    }
+
+    void draw_band(const Panel& p, const Series& s, Color color) {
+        const Axis& axis = s.horizontal ? p.y : p.x;
+        const std::vector<double>& ends = s.horizontal ? s.y : s.x;
+        double a = band_end(axis, ends[0]), b = band_end(axis, ends[1]);
+        if (a > b) std::swap(a, b);
+        if (!(a < b)) return;
+        Rect r = p.box;
+        if (s.horizontal) {
+            r.y += a * p.box.height;
+            r.height *= b - a;
+        } else {
+            r.x += a * p.box.width;
+            r.width *= b - a;
+        }
+        sheet_.items.emplace_back(filled(rectangle(r), color, "band"));
     }
 
     /// The part of a bar inside the panel; no width or height: none.
@@ -834,7 +920,14 @@ public:
 /// Limits around images, bars and data. Nothing is added at an edge that
 /// belongs to an image or to the base of bars.
 std::pair<double, double> firm_limits(const Range& firm, const Range& data,
-                                      double margin) {
+                                      Scale scale, double margin) {
+    if (scale == Scale::Log) {
+        const double a = std::min(firm.low, data.low);
+        const double b = std::max(firm.high, data.high);
+        const double more = std::pow(b / a, margin);
+        return {a < firm.low ? std::max(a / more, 1e-307) : a,
+                b > firm.high ? std::min(b * more, 1e308) : b};
+    }
     const double limit = 0.4 * std::numeric_limits<double>::max();
     const double low = std::max(std::min(firm.low, data.low), -limit);
     const double high = std::min(std::max(firm.high, data.high), limit);
@@ -961,6 +1054,28 @@ Expected<void> check_series(const Series& s, std::size_t index,
     }
     if (bad || (!s.dash.pattern.empty() && !(sum > 0.0))) {
         return invalid(at + ": a dash needs pairs of lengths >= 0");
+    }
+    return {};
+}
+
+/// The sizes of the lists of pcolormesh().
+Expected<void> check_mesh(const ImagePlot& im, const std::string& at) {
+    const auto rows = static_cast<std::size_t>(im.rows);
+    const auto columns = static_cast<std::size_t>(im.columns);
+    if (im.slanted) {
+        if (rows < 2 || columns < 2) {
+            return invalid(at + ": at least 2 rows and 2 columns are needed");
+        }
+        if (im.x.size() != rows * columns || im.y.size() != rows * columns) {
+            return invalid(at + ": as many x and y as values are needed");
+        }
+        return {};
+    }
+    const bool centres = im.x.size() == columns && im.y.size() == rows;
+    const bool edges = im.x.size() == columns + 1 && im.y.size() == rows + 1;
+    if (!centres && !edges) {
+        return invalid(at + ": x and y must be the centres of all columns "
+                            "and rows, or their edges, one more of each");
     }
     return {};
 }
@@ -1102,7 +1217,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     }
     if (theme.cycle.empty()) return invalid("the theme has no colours");
     for (const double v :
-         {theme.title_size_pt, theme.label_size_pt, theme.tick_size_pt,
+         {theme.title_size_pt, theme.suptitle_size_pt, theme.note_size_pt,
+          theme.marker_edge_width_pt, theme.label_size_pt, theme.tick_size_pt,
           theme.legend_size_pt, theme.readout_name_size_pt,
           theme.readout_value_size_pt, theme.line_width_pt, theme.marker_size_pt,
           theme.frame_width_pt, theme.grid_width_pt}) {
@@ -1162,6 +1278,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 return invalid(at + ": the place of the line is not a finite "
                                     "number");
             }
+            if (s.kind == SeriesKind::Band) {
+                const std::vector<double>& ends = s.horizontal ? s.y : s.x;
+                if (std::isnan(ends[0]) || std::isnan(ends[1]) ||
+                    (std::isinf(ends[0]) && ends[0] == ends[1])) {
+                    return invalid(at + ": the ends of a band must be two "
+                                        "numbers, or infinite on opposite "
+                                        "sides");
+                }
+            }
             if (s.kind == SeriesKind::Bars) {
                 if ((s.horizontal ? a.y : a.x).scale == Scale::Log) {
                     return invalid(at + ": bars need a linear axis along "
@@ -1193,6 +1318,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                " values, there are " +
                                std::to_string(im.values.size()));
             }
+            if (!(im.options.opacity >= 0.0 && im.options.opacity <= 1.0)) {
+                return invalid(at + ": opacity must be between 0 and 1");
+            }
+            if (im.mesh) {
+                if (Expected<void> ok = check_mesh(im, at); !ok) {
+                    return unexpected(ok.error());
+                }
+                continue;
+            }
             const Extent e = im.extent();
             for (const double d : {e.right - e.left, e.top - e.bottom}) {
                 if (!std::isfinite(d) || d == 0.0) {
@@ -1200,12 +1334,10 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                         "that differ");
                 }
             }
-            if (!(im.options.opacity >= 0.0 && im.options.opacity <= 1.0)) {
-                return invalid(at + ": opacity must be between 0 and 1");
-            }
             if (a.x.scale == Scale::Log || a.y.scale == Scale::Log) {
-                return invalid(at + ": images need linear axes; for colours "
-                                    "on a log scale use Scaling::Log");
+                return invalid(at + ": imshow() needs linear axes; use "
+                                    "pcolormesh(), or for colours on a log "
+                                    "scale Scaling::Log");
             }
         }
         if (a.colorbar) {
@@ -1300,11 +1432,49 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
     }
 
+    // The title and the note, broken into lines as wide as the page.
+    const double edge = theme.edge_pad_pt * kMmPerPt;
+    const double title_size = theme.suptitle_size_pt * kMmPerPt;
+    const double note_size = theme.note_size_pt * kMmPerPt;
+    std::vector<std::string> title = split_lines(f.suptitle);
+    std::vector<std::string> note = split_lines(f.note);
+    for (const std::string& s : title) {
+        if (Expected<void> ok = check_text(s, FontWeight::Bold,
+                                           "figure title"); !ok) {
+            return unexpected(ok.error());
+        }
+    }
+    for (const std::string& s : note) {
+        if (Expected<void> ok = check_text(s, FontWeight::Regular, "note");
+            !ok) {
+            return unexpected(ok.error());
+        }
+    }
+    title = wrap_lines(title, title_size, FontWeight::Bold,
+                       o.width_mm - 2.0 * edge);
+    note = wrap_lines(note, note_size, FontWeight::Regular,
+                      o.width_mm - 2.0 * edge);
+    // The title takes its height from the panels; the note makes the page
+    // higher.
+    const double head =
+        title.empty() ? 0.0
+                      : capital(title_size) +
+                            kLineStep * title_size *
+                                static_cast<double>(title.size() - 1) +
+                            theme.suptitle_pad_pt * kMmPerPt;
+    const double foot =
+        note.empty() ? 0.0
+                     : theme.note_pad_pt * kMmPerPt + capital(note_size) +
+                           kLineStep * note_size *
+                               static_cast<double>(note.size() - 1) +
+                           kDescent * note_size;
+    const double page_height = o.height_mm + foot;
+
     Layout lay(o);
     lay.sheet_.width_mm = o.width_mm;
-    lay.sheet_.height_mm = o.height_mm;
+    lay.sheet_.height_mm = page_height;
     lay.sheet_.items.emplace_back(
-        filled(rectangle({0.0, 0.0, o.width_mm, o.height_mm}),
+        filled(rectangle({0.0, 0.0, o.width_mm, page_height}),
                theme.background, "background"));
 
     // 2. Colours and limits.
@@ -1324,7 +1494,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             Color c = theme.muted;
             if (s.color) {
                 c = *s.color;
-            } else if (s.kind != SeriesKind::Rule) {
+            } else if (s.kind != SeriesKind::Rule &&
+                       s.kind != SeriesKind::Band) {
                 c = theme.cycle[next++ % theme.cycle.size()];
             }
             panels[i].colors.push_back(with_opacity(c, opacity));
@@ -1346,6 +1517,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                             mapper.error().message});
             }
             panels[i].mappers.push_back(*mapper);
+            panels[i].meshes.emplace_back();
+            if (!im.mesh) continue;
+            auto mesh = detail::make_mesh(im, a.x.scale, a.y.scale);
+            if (!mesh) {
+                return invalid(panel_name(a) + ", image " +
+                               std::to_string(k + 1) + ": " +
+                               mesh.error().message);
+            }
+            panels[i].meshes.back() = std::move(*mesh);
         }
         if (a.colorbar) {
             const ImageOptions& im = a.images.back().options;
@@ -1356,7 +1536,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         panels[i].x.whole = panels[i].y.whole =
             !a.images.empty() &&
             std::ranges::none_of(a.images, [](const ImagePlot& im) {
-                return im.options.extent.has_value();
+                return im.mesh || im.options.extent.has_value();
             });
         panels[i].x.scale = a.x.scale;
         panels[i].y.scale = a.y.scale;
@@ -1395,7 +1575,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             if (group[g] != g) continue;
             // `firm`: no space is added at its ends.
             Range data, images, firm;
-            bool turned = false, whole = false;
+            bool turned = false, whole = false, linear = false;
             const std::vector<std::string>* names = nullptr;
             const AxisSettings* ticks = nullptr;
             std::optional<std::pair<double, double>> set;
@@ -1409,8 +1589,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 if (mine.limits) set = mine.limits;
                 if (mine.ticks && ticks == nullptr) ticks = &mine;
                 whole = whole || (horizontal ? panels[i].x : panels[i].y).whole;
-                for (const ImagePlot& im : f.axes[i]->data_->images) {
-                    const Extent e = im.extent();
+                const std::vector<ImagePlot>& all = f.axes[i]->data_->images;
+                for (std::size_t k = 0; k < all.size(); ++k) {
+                    Extent e;
+                    if (const auto& mesh = panels[i].meshes[k]) {
+                        e = {mesh->left, mesh->right, mesh->bottom, mesh->top};
+                    } else {
+                        e = all[k].extent();
+                        linear = true;
+                    }
                     const double a = horizontal ? e.left : e.bottom;
                     const double b = horizontal ? e.right : e.top;
                     if (images.empty()) turned = a > b;
@@ -1423,6 +1610,18 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                     const bool along = s.horizontal != horizontal;
                     if (s.kind == SeriesKind::Rule && along) {
                         data.add(horizontal ? s.x[0] : s.y[0], mine.scale);
+                    }
+                    if (s.kind == SeriesKind::Band && along) {
+                        // An open end leaves the limits alone.
+                        const auto& ends = horizontal ? s.x : s.y;
+                        Range both;
+                        both.add(ends[0], mine.scale);
+                        if (both.empty()) continue;
+                        both = {};
+                        both.add(ends[1], mine.scale);
+                        if (both.empty()) continue;
+                        data.add(ends[0], mine.scale);
+                        data.add(ends[1], mine.scale);
                     }
                     if (s.kind == SeriesKind::Bars && along &&
                         !s.names.empty()) {
@@ -1463,8 +1662,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                     }
                 }
             }
-            if (!images.empty() && settings(g).scale == Scale::Log) {
-                return invalid("an axis shared with an image must be linear");
+            if (linear && settings(g).scale == Scale::Log) {
+                return invalid("an axis shared with imshow() must be linear");
             }
             if (!images.empty()) {
                 firm.add(images.low, Scale::Linear);
@@ -1474,7 +1673,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 firm.empty()
                     ? automatic_limits(data, settings(g).scale,
                                        theme.data_margin)
-                    : firm_limits(firm, data, theme.data_margin);
+                    : firm_limits(firm, data, settings(g).scale,
+                                  theme.data_margin);
             if (turned) std::swap(limits.first, limits.second);
             if (set) limits = *set;
             for (std::size_t i = g; i < n; ++i) {
@@ -1535,7 +1735,6 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     }
 
     // 3. The legend below the panels takes its height from the page.
-    const double edge = theme.edge_pad_pt * kMmPerPt;
     LegendBox below;
     double lowest = edge;
     if (f.legend) {
@@ -1578,7 +1777,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         const double w = columns.length(c.column, c.column_span);
         const double h = rows.length(c.row, c.row_span);
         return Rect{columns.at(static_cast<std::size_t>(c.column)),
-                    o.height_mm - rows.at(static_cast<std::size_t>(c.row)) - h,
+                    page_height - rows.at(static_cast<std::size_t>(c.row)) - h,
                     w, h};
     };
     // Size of an equally scaled panel inside its cell.
@@ -1605,6 +1804,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             std::ranges::fill(t->after, 0.0);
             t->start = edge;
         }
+        rows.start = edge + head;
         for (std::size_t i = 0; i < n; ++i) {
             const Axes::Data& a = *f.axes[i]->data_;
             Panel& p = panels[i];
@@ -1655,7 +1855,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                             size.height_mm - readout_boxes[i].height);
         }
         const double width = o.width_mm - 2.0 * edge;
-        const double height = o.height_mm - edge - lowest;
+        const double height = o.height_mm - edge - head - lowest;
         const Unexpected<Error> too_small =
             invalid("the figure is too small for its labels; make it "
                     "larger or the text smaller");
@@ -1697,7 +1897,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             const double used = tracks.before.front() +
                                 tracks.length(0, all) + tracks.after.back();
             tracks.start =
-                edge + 0.5 * ((horizontal ? width : height) - used);
+                edge + (horizontal ? 0.0 : head) +
+                0.5 * ((horizontal ? width : height) - used);
         }
         for (std::size_t i = 0; i < n; ++i) {
             Panel& p = panels[i];
@@ -1744,7 +1945,16 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         const Panel& p = panels[i];
         lay.draw_background(p);
         for (std::size_t k = 0; k < a.images.size(); ++k) {
-            lay.draw_image(p, a.images[k], p.mappers[k]);
+            if (p.meshes[k]) {
+                lay.draw_cells(p, a.images[k], *p.meshes[k], p.mappers[k]);
+            } else {
+                lay.draw_image(p, a.images[k], p.mappers[k]);
+            }
+        }
+        for (std::size_t k = 0; k < a.series.size(); ++k) {
+            if (a.series[k].kind == SeriesKind::Band) {
+                lay.draw_band(p, a.series[k], p.colors[k]);
+            }
         }
         if (a.grid_shown()) lay.draw_grid(p, a.grid.value_or(false));
         lay.draw_bars(p, a.series);
@@ -1767,7 +1977,38 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         lay.draw_readout(f.readouts[i].second, {b.x, b.y + b.height});
     }
     if (!below.entries.empty()) {
-        lay.draw_legend(below, {0.5 * (o.width_mm - below.width), lowest});
+        lay.draw_legend(below, {0.5 * (o.width_mm - below.width),
+                                foot + lowest});
+    }
+    if (!title.empty()) {
+        // In line with the leftmost panel and its title, as far as the
+        // title has room there.
+        double x = empty ? edge : o.width_mm;
+        for (const Panel& p : panels) x = std::min(x, p.box.x);
+        for (const Cell& c : cells) x = std::min(x, cell_box(c).x);
+        for (const Item& item : lay.sheet_.items) {
+            const auto* t = std::get_if<TextItem>(&item);
+            if (t != nullptr && t->tag == "title") x = std::min(x, t->at.x);
+        }
+        for (const std::string& s : title) {
+            x = std::min(x, o.width_mm - edge -
+                                width(s, title_size, FontWeight::Bold));
+        }
+        x = std::max(x, edge);
+        double y = page_height - edge - capital(title_size);
+        for (std::string& s : title) {
+            lay.text({x, y}, theme.suptitle_size_pt, std::move(s), theme.text,
+                     HAlign::Left, VAlign::Baseline, "suptitle",
+                     FontWeight::Bold);
+            y -= kLineStep * title_size;
+        }
+    }
+    double y = edge + foot - theme.note_pad_pt * kMmPerPt -
+               capital(note_size);
+    for (std::string& s : note) {
+        lay.text({edge, y}, theme.note_size_pt, std::move(s), theme.muted,
+                 HAlign::Left, VAlign::Baseline, "note");
+        y -= kLineStep * note_size;
     }
     return std::move(lay.sheet_);
 }

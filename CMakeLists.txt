@@ -33,11 +33,11 @@ add_library(cplotplot STATIC
     src/bars.cpp src/base.cpp src/colorbar.cpp src/colormap.cpp src/curve.cpp
     src/deflate.cpp src/figure.cpp src/font.cpp src/font_subset.cpp
     src/glyph_outline.cpp src/histogram.cpp
-    src/layout.cpp src/pdf.cpp src/png.cpp src/polar.cpp
+    src/layout.cpp src/mesh.cpp src/pdf.cpp src/png.cpp src/polar.cpp
     src/raster.cpp src/sheet.cpp
     src/show.cpp src/space.cpp src/stored_image.cpp src/surface.cpp
     src/svg.cpp src/theme.cpp
-    src/ticks.cpp src/writer_common.cpp ${_font_cpp})
+    src/ticks.cpp src/wrap.cpp src/writer_common.cpp ${_font_cpp})
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)
 target_compile_features(cplotplot PUBLIC cxx_std_20)
 target_include_directories(cplotplot PUBLIC "${PROJECT_SOURCE_DIR}/include")

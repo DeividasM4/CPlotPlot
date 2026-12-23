@@ -44,6 +44,9 @@ struct PlotOptions {
     Marker marker{Marker::None};             ///< Drawn at every point.
     std::optional<double> marker_size_pt{};  ///< Width; default: theme's.
     double opacity{1.0};                     ///< 0 to 1.
+    /// Only the outline of the markers; what lies below shows inside.
+    /// Marker::Plus and Marker::Cross have no inside and stay the same.
+    bool hollow{false};
 };
 
 /// Options of Axes::scatter().
@@ -55,6 +58,7 @@ struct ScatterOptions {
     /// theme's.
     std::optional<double> marker_size_pt{};
     double opacity{1.0};  ///< 0 to 1.
+    bool hollow{false};   ///< Only the outline; see PlotOptions::hollow.
 };
 
 /// Which row of an image is the first one of the data.
@@ -81,6 +85,13 @@ struct ImageOptions {
     std::optional<Extent> extent{};
     Origin origin{Origin::Upper};  ///< Where the first row goes.
     double opacity{1.0};           ///< 0 to 1.
+};
+
+/// Options of Axes::pcolormesh().
+struct MeshOptions {
+    std::optional<Colormap> cmap{};  ///< Default: the theme's.
+    ColorScale scale{};              ///< Limits and scaling of the colours.
+    double opacity{1.0};             ///< 0 to 1.
 };
 
 /// Options of Axes::colorbar().
@@ -137,6 +148,13 @@ struct LineOptions {
     std::string text{};  ///< Written beside the line, inside the axes.
 };
 
+/// Options of Axes::axvspan() and axhspan().
+struct SpanOptions {
+    std::string label{};           ///< Name in the legend; empty: not listed.
+    std::optional<Color> color{};  ///< Default: the theme's muted colour.
+    double opacity{0.2};           ///< 0 to 1.
+};
+
 /// One line of a legend written by hand.
 struct LegendEntry {
     std::string label{};           ///< The text.
@@ -147,6 +165,7 @@ struct LegendEntry {
     std::optional<double> marker_size_pt{};  ///< Default: the theme's.
     bool line{true};                         ///< False: only the marker.
     bool patch{false};  ///< A filled rectangle instead of line and marker.
+    bool hollow{false};  ///< Only the outline of the marker.
 };
 
 /// Where a legend goes inside the axes.
@@ -224,6 +243,40 @@ public:
     /// @param options Colours and place.
     void imshow(std::span<const double> values, int rows, int columns,
                 const ImageOptions& options = {});
+    /// Show values as an image whose columns and rows have different widths
+    /// and heights, also on logarithmic axes. A value that is not finite is
+    /// transparent. The panel then has no grid, and its limits end at the
+    /// cells; its scaling stays free unless set_aspect() says otherwise.
+    /// The first row belongs to the first y, and y runs up.
+    ///
+    /// The cells are stored as an image, without gaps between them. Edges
+    /// that lie on a common raster, such as even ones, are exact; others are
+    /// drawn with pixels of 0.04 mm (or 1/4096 of a side longer than 164 mm)
+    /// that mix the colours at an edge by area.
+    /// @param x       Centres of the columns, or their edges, one more;
+    ///                rising or falling. Edges are taken halfway between
+    ///                centres, as seen on the axis; a single centre gets a
+    ///                width of 1, or of a decade.
+    /// @param y       Centres of the rows, or edges if @p x has edges.
+    /// @param values  The values, row by row: one per column in each row.
+    /// @param options Colours.
+    void pcolormesh(std::span<const double> x, std::span<const double> y,
+                    std::span<const double> values,
+                    const MeshOptions& options = {});
+    /// Show values at points in rows and columns with any x and y, such as a
+    /// slanted or curved grid. Each value fills the cell around its point;
+    /// the corners lie in the middle of four points. Where cells overlap,
+    /// the later one is seen. The cells are drawn with the pixels described
+    /// above; one takes the colour of the cell at its middle.
+    /// @param x       Row by row; rows times columns of them, all finite.
+    /// @param y       As many as @p x.
+    /// @param values  As many as @p x.
+    /// @param rows    Number of rows, >= 2.
+    /// @param columns Number of columns, >= 2.
+    /// @param options Colours.
+    void pcolormesh(std::span<const double> x, std::span<const double> y,
+                    std::span<const double> values, int rows, int columns,
+                    const MeshOptions& options = {});
     /// Add a colour bar at the right of the panel, for its last image.
     /// @param options Label and ticks.
     void colorbar(const ColorbarOptions& options = {});
@@ -273,6 +326,21 @@ public:
     /// @param y       Its place, finite. The limits include it.
     /// @param options Look, label and text.
     void axhline(double y, const LineOptions& options = {});
+    /// Shade the panel between two x values. Bands lie above images and
+    /// below the grid, bars, lines and points, in the order of the calls.
+    /// @param first   One end; an infinite one is open: the band goes on to
+    ///                the edge of the panel. So does one that is not above
+    ///                zero on a log axis.
+    /// @param last    The other end, in any order. The limits include a
+    ///                band with two ends and ignore one with an open end.
+    ///                Without a width nothing is drawn.
+    /// @param options Look and label.
+    void axvspan(double first, double last, const SpanOptions& options = {});
+    /// Shade the panel between two y values; see axvspan().
+    /// @param first   One end.
+    /// @param last    The other end.
+    /// @param options Look and label.
+    void axhspan(double first, double last, const SpanOptions& options = {});
 
     /// Set the limits of the x axis; first > last turns it round.
     /// @param first Value at the left edge.
@@ -288,7 +356,9 @@ public:
     /// Linear or logarithmic y axis.
     /// @param scale The scale.
     void set_yscale(Scale scale);
-    /// Place the ticks of the x axis yourself.
+    /// Place the ticks of the x axis yourself. Texts that would touch are
+    /// turned by 45 or 90 degrees; those without room even then are left
+    /// out.
     /// @param values Where; empty: no ticks. Those outside the limits are
     ///               not drawn.
     /// @param labels Their texts, as many as values; empty: the numbers.
@@ -604,7 +674,7 @@ struct Readout {
 /// Options of a figure.
 struct FigureOptions {
     double width_mm{150.0};        ///< Page width.
-    double height_mm{90.0};        ///< Page height.
+    double height_mm{90.0};        ///< Page height, without a note.
     Theme theme{themes::light()};  ///< The look.
 };
 
@@ -682,6 +752,16 @@ public:
     /// Add one legend for all panels below them.
     /// @param options Columns and entries.
     void legend(const FigureLegendOptions& options = {});
+    /// Title above all panels, which get lower for it; panels keep their own
+    /// titles.
+    /// @param text The title. It is broken into lines where it is wider than
+    ///             the page and at every '\n'. Blank: none.
+    void suptitle(std::string text);
+    /// Small text below everything else, also below the legend. The figure
+    /// keeps its size and place, and the page gets higher by the room of the
+    /// note: to_sheet() and render() tell the new height.
+    /// @param text The note, broken into lines like suptitle(). Blank: none.
+    void note(std::string text);
 
     /// Lay the figure out as a display list, which every output format
     /// draws.

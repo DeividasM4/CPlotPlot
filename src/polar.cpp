@@ -511,9 +511,9 @@ void PolarLayout::draw_series(const Series& s, Color color) {
     }
     if (s.marker == Marker::None) return;
     MarkerItem m;
-    m.shape = marker_shape(
+    m.shape = drawing_.marker(
         s.marker, s.marker_size_pt.value_or(theme_.marker_size_pt) * kMmPerPt,
-        color, line_pt * kMmPerPt);
+        color, line_pt * kMmPerPt, s.hollow);
     m.tag = "points";
     for (std::size_t i = 0; i < s.x.size(); ++i) {
         if (!std::isfinite(s.x[i]) || !std::isfinite(s.y[i])) continue;
