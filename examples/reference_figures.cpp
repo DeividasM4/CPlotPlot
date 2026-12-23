@@ -1,8 +1,8 @@
 /// @file
 /// The reference figures of docs/style/ that the library can draw so far:
 /// line plots with a legend, scatter plots in panels that share their axes,
-/// bars and a histogram, a polar plot, and an image with its cross-sections
-/// and results.
+/// bars and a histogram, a polar plot, a 3D surface, and an image with its
+/// cross-sections and results.
 /// The data are those of docs/style/make_reference.py.
 /// Usage: cplotplot_reference_figures [FOLDER]   (default: this folder)
 
@@ -189,6 +189,33 @@ Figure polar(const Theme& theme) {
     return fig;
 }
 
+/// A surface over a disc, given at rings and spokes.
+Figure surface(const Theme& theme) {
+    const int rings = 41, spokes = 145;
+    std::vector<double> x, y, z;
+    for (const double r : linspace(0.0, 1.0, rings)) {
+        for (const double t :
+             linspace(0.0, 2.0 * std::numbers::pi, spokes)) {
+            const double r2 = r * r;
+            x.push_back(r * std::cos(t));
+            y.push_back(r * std::sin(t));
+            z.push_back(0.35 * (6.0 * r2 * r2 - 6.0 * r2 + 1.0) +
+                        0.25 * r2 * std::cos(2.0 * t));
+        }
+    }
+    Figure fig({.width_mm = 82.5, .height_mm = 80, .theme = theme});
+    Axes3D& ax = fig.axes3d(1, 1, 0);
+    ax.plot_surface(x, y, z, rings, spokes);
+    ax.view_init({.elevation_deg = 28, .azimuth_deg = -58});
+    ax.set_xticks({-1, 0, 1});
+    ax.set_yticks({-1, 0, 1});
+    ax.set_xlabel("x");
+    ax.set_ylabel("y");
+    ax.set_zlabel("OPD (waves)");
+    ax.set_title("Surface");
+    return fig;
+}
+
 /// Bessel function J0 as the mean of cos(x sin t) over half a turn.
 double bessel_j0(double x) {
     constexpr int kSteps = 128;
@@ -276,6 +303,7 @@ int main(int argc, char** argv) {
             {"spots", spots(theme)},
             {"bars", bars(theme)},
             {"polar", polar(theme)},
+            {"surface", surface(theme)},
             {"beam_profile_turbo", beam_profile(theme, Colormap::Turbo, 0.6)},
             {"beam_profile_viridis",
              beam_profile(theme, Colormap::Viridis, 0.5)}};

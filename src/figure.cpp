@@ -234,6 +234,70 @@ void PolarAxes::legend(const LegendOptions& options) {
     plot_->legend = options;
 }
 
+Axes3D::Axes3D() : plot_(std::make_unique<SpacePlot>()) {}
+Axes3D::~Axes3D() = default;
+
+void Axes3D::plot_surface(std::span<const double> x,
+                          std::span<const double> y,
+                          std::span<const double> z,
+                          const SurfaceOptions& o) {
+    // Sizes beyond an int do not match z and are reported on save.
+    auto count = [](std::size_t n) {
+        return static_cast<int>(std::min<std::size_t>(n, 1u << 30));
+    };
+    plot_->surfaces.push_back({copy(x), copy(y), copy(z), count(y.size()),
+                               count(x.size()), true, o});
+}
+void Axes3D::plot_surface(std::span<const double> x,
+                          std::span<const double> y,
+                          std::span<const double> z, int rows, int columns,
+                          const SurfaceOptions& o) {
+    plot_->surfaces.push_back({copy(x), copy(y), copy(z), rows, columns,
+                               false, o});
+}
+void Axes3D::colorbar(const ColorbarOptions& options) {
+    plot_->colorbar = options;
+}
+void Axes3D::view_init(const View& view) { plot_->view = view; }
+void Axes3D::set_box_aspect(double x, double y, double z) {
+    plot_->aspect = {x, y, z};
+}
+void Axes3D::set_xlim(double first, double last) {
+    plot_->axes[0].limits.emplace(first, last);
+}
+void Axes3D::set_ylim(double first, double last) {
+    plot_->axes[1].limits.emplace(first, last);
+}
+void Axes3D::set_zlim(double first, double last) {
+    plot_->axes[2].limits.emplace(first, last);
+}
+void Axes3D::set_xticks(std::vector<double> values,
+                        std::vector<std::string> labels) {
+    plot_->axes[0].ticks = std::move(values);
+    plot_->axes[0].tick_labels = std::move(labels);
+}
+void Axes3D::set_yticks(std::vector<double> values,
+                        std::vector<std::string> labels) {
+    plot_->axes[1].ticks = std::move(values);
+    plot_->axes[1].tick_labels = std::move(labels);
+}
+void Axes3D::set_zticks(std::vector<double> values,
+                        std::vector<std::string> labels) {
+    plot_->axes[2].ticks = std::move(values);
+    plot_->axes[2].tick_labels = std::move(labels);
+}
+void Axes3D::set_xlabel(std::string text) {
+    plot_->axes[0].label = std::move(text);
+}
+void Axes3D::set_ylabel(std::string text) {
+    plot_->axes[1].label = std::move(text);
+}
+void Axes3D::set_zlabel(std::string text) {
+    plot_->axes[2].label = std::move(text);
+}
+void Axes3D::set_title(std::string text) { plot_->title = std::move(text); }
+void Axes3D::grid(bool visible) { plot_->grid = visible; }
+
 Figure::Figure(FigureOptions options) : data_(std::make_unique<Data>()) {
     data_->options = std::move(options);
 }
@@ -295,6 +359,19 @@ PolarAxes& Figure::polar(const Cell& cell) {
     data_->polar.push_back(std::unique_ptr<PolarAxes>(new PolarAxes));
     data_->polar.back()->plot_->cell = cell;
     return *data_->polar.back();
+}
+
+Axes3D& Figure::axes3d(int rows, int columns, int index) {
+    return axes3d(place(rows, columns, index));
+}
+
+Axes3D& Figure::axes3d(const Cell& cell) {
+    for (const auto& a : data_->space) {
+        if (a->plot_->cell == cell) return *a;
+    }
+    data_->space.push_back(std::unique_ptr<Axes3D>(new Axes3D));
+    data_->space.back()->plot_->cell = cell;
+    return *data_->space.back();
 }
 
 void Figure::readout(const Cell& cell, std::vector<Readout> values) {

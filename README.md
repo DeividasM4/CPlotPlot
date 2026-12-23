@@ -4,9 +4,9 @@ A plotting library for C++20. It writes figures to SVG, PDF and PNG files,
 with no Python, GPU or window system.
 
 **Status:** early. Line and scatter plots, bar charts, histograms, polar
-plots, images with colour bars, linear and log axes, panels of different
-sizes, legends and two themes work and write SVG, PDF and PNG. More plot
-types follow; see [the roadmap](docs/ROADMAP.md).
+plots, 3D surfaces, images with colour bars, linear and log axes, panels of
+different sizes, legends and two themes work and write SVG, PDF and PNG.
+See [the roadmap](docs/ROADMAP.md) for what comes next.
 
 | Light | Dark |
 |---|---|
@@ -14,6 +14,7 @@ types follow; see [the roadmap](docs/ROADMAP.md).
 | ![](docs/figures/spots_light.png) | ![](docs/figures/spots_dark.png) |
 | ![](docs/figures/bars_light.png) | ![](docs/figures/bars_dark.png) |
 | ![](docs/figures/polar_light.png) | ![](docs/figures/polar_dark.png) |
+| ![](docs/figures/surface_light.png) | ![](docs/figures/surface_dark.png) |
 | ![](docs/figures/beam_profile_turbo_light.png) | ![](docs/figures/beam_profile_turbo_dark.png) |
 
 [examples/reference_figures.cpp](examples/reference_figures.cpp) draws
@@ -69,6 +70,26 @@ polar.plot(theta, r);
 
 `.stacked = true` puts bars on the ones before, `barh()` draws them from left
 to right, and `histogram()` returns the counts without a figure.
+
+A surface, seen from 40° above. The values are given row by row, with x
+along the columns; NaN leaves a hole:
+
+```cpp
+Axes3D& ax = fig.axes3d(1, 1, 0);
+ax.plot_surface(x, y, heights, {.cmap = Colormap::Turbo});
+ax.view_init({.elevation_deg = 40, .azimuth_deg = -60});
+ax.set_zlabel("Height (µm)");
+ax.colorbar({.label = "Height (µm)"});
+```
+
+`.color_values` colours the surface by other values than its height, such
+as phase on irradiance. Surfaces that cut through each other can be drawn
+in the wrong order near the cut.
+
+At most 120 cells are drawn in each direction; larger data are thinned.
+`.max_cells = kAllCells` draws every cell. For 512 x 512 values the SVG then
+grows from about 1.4 to 34 MB and the PDF from 0.2 to 6 MB; a PNG stays
+small but takes seconds to draw.
 
 Options are given in the order in which the struct declares them.
 
