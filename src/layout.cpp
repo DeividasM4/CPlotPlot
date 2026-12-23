@@ -10,9 +10,11 @@
 #include "drawing.hpp"
 #include "figure_data.hpp"
 #include "limits.hpp"
+#include "mesh.hpp"
 #include "polar.hpp"
 #include "space.hpp"
 #include "ticks.hpp"
+#include "wrap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +36,12 @@ using namespace detail;
 constexpr double kTolerance = 0.01;
 /// Smallest side of a plotting area that is still drawn [mm].
 constexpr double kMinPanel = 2.0;
+/// Least width that further columns of a legend leave its panel [mm].
+constexpr double kMinBesideLegend = 10.0;
+/// From one line of a title or note to the next, relative to its size.
+constexpr double kLineStep = 1.35;
+/// Rows at the top of a panel for the texts of upright reference lines.
+constexpr int kTextRows = 3;
 
 Unexpected<Error> invalid(std::string message) {
     return unexpected(Error{code::kFigureInvalid, std::move(message)});
@@ -48,13 +56,21 @@ struct Axis {
     bool whole{false};   ///< Counts pixels: ticks at whole numbers only.
     /// Names of bars, at 0, 1, 2 and so on; null: numbers.
     const std::vector<std::string>* names{nullptr};
-    int angle{0};  ///< Of names below the panel: 0, 45 or 90 degrees.
+    /// Of names and own ticks below the panel: 0, 45 or 90 degrees.
+    int angle{0};
 
     [[nodiscard]] double place(double v) const {
         if (scale == Scale::Log) {
             if (!(v > 0.0)) return std::numeric_limits<double>::quiet_NaN();
+            return place_scaled(std::log10(v));
+        }
+        return place_scaled(v);
+    }
+    /// The same for a value whose logarithm is taken on a log axis.
+    [[nodiscard]] double place_scaled(double v) const {
+        if (scale == Scale::Log) {
             const double a = std::log10(first);
-            return (std::log10(v) - a) / (std::log10(last) - a);
+            return (v - a) / (std::log10(last) - a);
         }
         return (v - first) / (last - first);
     }
@@ -68,13 +84,17 @@ struct Axis {
 
 struct Panel {
     std::vector<detail::ColorMapper> mappers;  ///< One per image.
+    std::vector<std::optional<detail::CellGrid>> meshes;  ///< Likewise.
     std::optional<Bar> bar;
     std::vector<Color> colors;  ///< One per series, with its opacity.
     detail::BarPlan bars;
     std::vector<Rect> notes;  ///< Texts beside reference lines.
+    std::vector<std::string> note_texts;  ///< As many as notes.
     Axis x, y;
     Margins margins;
     double legend_gap{0.0};   ///< Frame to a legend outside of it [mm].
+    int legend_columns{1};    ///< Beside the panel, if not set by the user.
+    bool tall_legend{false};  ///< It is higher than the panel.
     double x_note_drop{0.0};  ///< Extra distance of the x label [mm].
     Rect box;                 ///< The plotting area.
 };
@@ -91,11 +111,16 @@ public:
                     bool horizontal) const {
         const double low = std::min(a.first, a.last);
         const double high = std::max(a.first, a.last);
+        const double em = theme_.tick_size_pt * kMmPerPt;
         if (s.ticks) {
             a.ticks = own_ticks(s, low, high);
+            a.angle = 0;
+            // Texts that would touch are turned, as names of bars are.
+            if (horizontal && crowded(a, length, em, 0.25)) {
+                turn_texts(a, length, em);
+            }
             return;
         }
-        const double em = theme_.tick_size_pt * kMmPerPt;
         if (a.names != nullptr) {
             name_ticks(a, length, em, horizontal);
             return;
@@ -114,8 +139,42 @@ public:
             }
             if (!horizontal || !crowded(a, length, em)) break;
         }
+        if (a.ticks.at.size() < 2 ||
+            (horizontal && crowded(a, length, em))) {
+            widen_ticks(a, length, em, horizontal);
+        }
         // The only tick of a single row comes from a step of 0.5: "0.0".
         if (a.whole && a.ticks.at.size() == 1) {
+            a.ticks = detail::ticks_at(std::vector<double>(a.ticks.at));
+        }
+    }
+
+    /// Two or three ticks for an axis on which the usual steps leave one, or
+    /// none that fit. One that stays alone is written as short as it can be.
+    static void widen_ticks(Axis& a, double length, double em,
+                            bool horizontal) {
+        Axis trial = a;
+        const auto ticks = wide_ticks(
+            std::min(a.first, a.last), std::max(a.first, a.last),
+            [&](const Ticks& t) {
+                if (a.whole && std::ranges::any_of(t.at, [](double v) {
+                        return v != std::floor(v);
+                    })) {
+                    return false;
+                }
+                trial.ticks = t;
+                if (horizontal) return !crowded(trial, length, em);
+                for (std::size_t i = 1; i < t.at.size(); ++i) {
+                    if (std::abs(a.place(t.at[i]) - a.place(t.at[i - 1])) *
+                            length < 2.0 * em) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        if (ticks) {
+            a.ticks = *ticks;
+        } else if (a.scale == Scale::Linear && a.ticks.at.size() == 1) {
             a.ticks = detail::ticks_at(std::vector<double>(a.ticks.at));
         }
     }
@@ -145,6 +204,32 @@ public:
         }
     }
 
+    /// Turn the texts of ticks at any places. Those that do not fit beside
+    /// the last one even then are left out.
+    static void turn_texts(Axis& a, double length, double em) {
+        const double line = 1.15 * em;  // from one line of text to the next
+        const std::size_t n = a.ticks.at.size();
+        std::vector<std::pair<double, std::size_t>> along;
+        for (std::size_t i = 0; i < n; ++i) {
+            along.emplace_back(a.place(a.ticks.at[i]) * length, i);
+        }
+        std::ranges::sort(along);
+        double least = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 1; i < n; ++i) {
+            least = std::min(least, along[i].first - along[i - 1].first);
+        }
+        a.angle = least * std::sqrt(0.5) >= line ? 45 : 90;
+        if (a.angle == 45) return;
+        double last = -std::numeric_limits<double>::infinity();
+        for (const auto& [x, i] : along) {
+            if (x - last < line) {
+                a.ticks.labels[i].clear();
+            } else {
+                last = x;
+            }
+        }
+    }
+
     /// Room that a number or name below the panel takes: down from its
     /// tick, and to the left and right of it.
     struct Hang {
@@ -171,14 +256,17 @@ public:
         return down;
     }
 
-    static bool crowded(const Axis& a, double length, double em) {
+    /// Whether texts below the panel stand closer than @p gap times the
+    /// font size.
+    static bool crowded(const Axis& a, double length, double em,
+                        double gap = 0.8) {
         double end = -std::numeric_limits<double>::infinity();
         const std::size_t n = a.ticks.at.size();
         for (std::size_t i = 0; i < n; ++i) {
             const std::size_t k = a.first < a.last ? i : n - 1 - i;
             const double x = a.place(a.ticks.at[k]) * length;
             const double w = 0.5 * width(a.ticks.labels[k], em);
-            if (x - w < end + 0.8 * em) return true;
+            if (x - w < end + gap * em) return true;
             end = x + w;
         }
         return false;
@@ -299,6 +387,18 @@ public:
         item.clip = b;
         item.tag = "image";
         sheet_.items.emplace_back(std::move(item));
+    }
+
+    /// The part of an image with cells of any size inside the panel.
+    void draw_cells(const Panel& p, const ImagePlot& image,
+                    const detail::CellGrid& mesh,
+                    const detail::ColorMapper& mapper) {
+        detail::CellGrid placed = mesh;
+        for (double& v : placed.x) v = p.x.place_scaled(v);
+        for (double& v : placed.y) v = p.y.place_scaled(v);
+        if (auto item = detail::draw_mesh(image, placed, mapper, p.box)) {
+            sheet_.items.emplace_back(std::move(*item));
+        }
     }
 
     /// The visible cells of an image along one axis, counted from the left
@@ -423,7 +523,8 @@ public:
         const double size =
             s.marker_size_pt.value_or(theme_.marker_size_pt) * kMmPerPt;
         MarkerItem m;
-        m.shape = marker_shape(s.marker, size, color, line_pt * kMmPerPt);
+        m.shape = marker(s.marker, size, color, line_pt * kMmPerPt,
+                         s.hollow);
         m.clip = p.box;
         m.tag = "points";
         const Rect area = grown(p.box, size);
@@ -464,6 +565,32 @@ public:
     static double reach(const Axis& a, double v) {
         const double t = a.place(v);
         return std::isfinite(t) ? t : (a.first < a.last ? 0.0 : 1.0);
+    }
+
+    /// Fraction along an axis of an end of a band; one that is infinite, or
+    /// not above zero on a log axis, is at the edge of the panel.
+    static double band_end(const Axis& a, double v) {
+        if (std::isinf(v)) {
+            return (v > 0.0) == (a.first < a.last) ? 1.0 : 0.0;
+        }
+        return std::clamp(reach(a, v), 0.0, 1.0);
+    }
+
+    void draw_band(const Panel& p, const Series& s, Color color) {
+        const Axis& axis = s.horizontal ? p.y : p.x;
+        const std::vector<double>& ends = s.horizontal ? s.y : s.x;
+        double a = band_end(axis, ends[0]), b = band_end(axis, ends[1]);
+        if (a > b) std::swap(a, b);
+        if (!(a < b)) return;
+        Rect r = p.box;
+        if (s.horizontal) {
+            r.y += a * p.box.height;
+            r.height *= b - a;
+        } else {
+            r.x += a * p.box.width;
+            r.width *= b - a;
+        }
+        sheet_.items.emplace_back(filled(rectangle(r), color, "band"));
     }
 
     /// The part of a bar inside the panel; no width or height: none.
@@ -555,61 +682,160 @@ public:
         }
     }
 
-    void draw_rule(Panel& p, const std::vector<Series>& series,
-                   std::size_t index) {
-        const Series& s = series[index];
-        const Color color = p.colors[index];
+    void draw_rule(const Panel& p, const Series& s, Color color) {
         const Rect& b = p.box;
         const Stroke stroke = line_stroke(
             s.line_width_pt.value_or(theme_.line_width_pt), color, s.dash);
-        const double em = theme_.label_size_pt * kMmPerPt;
         const double t = s.horizontal ? p.y.place(s.y[0]) : p.x.place(s.x[0]);
         if (!(t >= 0.0 && t <= 1.0)) return;
         const double x = b.x + t * b.width, y = b.y + t * b.height;
-        if (s.horizontal) {
-            emit_line({{b.x, y}, {b.x + b.width, y}}, stroke, b, 0.0);
-        } else {
-            emit_line({{x, b.y + b.height}, {x, b.y}}, stroke, b, 0.0);
-        }
-        if (s.text.empty()) return;
-        // The text stands beside the upper or right end of the line, on
-        // the side with room, clear of the texts before it.
-        const double w = width(s.text, em), cap = capital(em);
-        const double gap = 0.45 * em, row = cap + kDescent * em;
-        Rect r{0.0, 0.0, w, row};
-        if (s.horizontal) {
-            r.x = b.x + b.width - gap - w;
-            r.y = y + 0.5 * stroke.width_mm + 0.6 * gap;
-            if (r.y + row > b.y + b.height) r.y = y - 0.6 * gap - row;
-        } else {
-            r.x = x + gap;
-            r.y = b.y + b.height - gap - row;
-            Rect left = r;
-            left.x = x - gap - w;
-            if (r.x + w > b.x + b.width ||
-                (left.x >= b.x &&
-                 covered(p, series, left) < covered(p, series, r) - 1e-6)) {
-                r = left;
+        // From where to where along the line; it stops at texts on it.
+        const double from = s.horizontal ? b.x : b.y;
+        const double to = from + (s.horizontal ? b.width : b.height);
+        std::vector<std::pair<double, double>> gaps;
+        for (const Rect& note : p.notes) {
+            const Rect n = note_panel(note);
+            if (s.horizontal && y > n.y && y < n.y + n.height) {
+                gaps.emplace_back(n.x, n.x + n.width);
+            } else if (!s.horizontal && x > n.x && x < n.x + n.width) {
+                gaps.emplace_back(n.y, n.y + n.height);
             }
         }
-        for (std::size_t k = 0; k < p.notes.size(); ++k) {
-            const Rect& n = p.notes[k];
-            if (r.x < n.x + n.width && n.x < r.x + w && r.y < n.y + row &&
-                n.y < r.y + row) {
-                if (s.horizontal) {
-                    r.x = n.x - gap - w;
-                } else {
-                    r.y = n.y - 0.3 * em - row;
+        gaps.emplace_back(to, to);
+        std::ranges::sort(gaps);
+        double period = 0.0;
+        for (const double d : stroke.dash_mm) period += d;
+        // Upright lines start at the top, with their dashes.
+        auto part = [&](double low, double high) {
+            const double before = s.horizontal ? low - from : to - high;
+            const double offset =
+                period > 0.0 ? std::fmod(before, period) : 0.0;
+            if (s.horizontal) {
+                emit_line({{low, y}, {high, y}}, stroke, b, offset);
+            } else {
+                emit_line({{x, high}, {x, low}}, stroke, b, offset);
+            }
+        };
+        double at = from;
+        for (const auto& [low, high] : gaps) {
+            if (low > at) part(at, low);
+            at = std::max(at, high);
+        }
+    }
+
+    /// The area behind a text beside a reference line.
+    [[nodiscard]] Rect note_panel(const Rect& note) const {
+        return grown(note, 0.1 * theme_.label_size_pt * kMmPerPt);
+    }
+
+    /// Find the places of the texts of the reference lines and draw what is
+    /// behind them. The first calls choose first; a text without a free
+    /// place is left out.
+    void place_rule_texts(Panel& p, const std::vector<Series>& series) {
+        for (const Series& s : series) {
+            if (s.kind != SeriesKind::Rule || s.text.empty()) continue;
+            const std::optional<Rect> r = rule_text_box(p, series, s);
+            if (!r) continue;
+            p.notes.push_back(*r);
+            p.note_texts.push_back(s.text);
+            sheet_.items.emplace_back(filled(rectangle(note_panel(*r)),
+                                             theme_.legend_background,
+                                             "rule-panel"));
+        }
+    }
+
+    /// The texts themselves, above all data: they hide none of it.
+    void draw_rule_texts(const Panel& p) {
+        const double em = theme_.label_size_pt * kMmPerPt;
+        for (std::size_t i = 0; i < p.notes.size(); ++i) {
+            text({p.notes[i].x, p.notes[i].y + kDescent * em},
+                 theme_.label_size_pt, p.note_texts[i], theme_.text,
+                 HAlign::Left, VAlign::Baseline, "rule-text");
+        }
+    }
+
+    /// Where the text of a reference line goes: beside the upper or right
+    /// end of the line, inside the panel and apart from the texts before
+    /// it. Upright lines have both sides in kTextRows rows from the top;
+    /// the others both sides at the right end, or left of another text. Of
+    /// these the one that covers least counts, then the one nearest to the
+    /// end of the line. None: no such place.
+    [[nodiscard]] std::optional<Rect> rule_text_box(
+        const Panel& p, const std::vector<Series>& series,
+        const Series& s) const {
+        const Rect& b = p.box;
+        const double t = s.horizontal ? p.y.place(s.y[0]) : p.x.place(s.x[0]);
+        if (!(t >= 0.0 && t <= 1.0)) return std::nullopt;
+        const double em = theme_.label_size_pt * kMmPerPt;
+        const double w = width(s.text, em);
+        const double row = capital(em) + kDescent * em, gap = 0.45 * em;
+        const double apart = 0.25 * em;  // from other texts
+        const double top = b.y + b.height, right = b.x + b.width;
+        if (w > b.width || row > b.height) return std::nullopt;
+
+        std::optional<Rect> best;
+        double least = 0.0;
+        // `away`: how far from the end of the line.
+        auto consider = [&](double x, double y, double away) {
+            const Rect r{x, y, w, row};
+            constexpr double kTiny = 1e-9;
+            if (x < b.x - kTiny || x + w > right + kTiny ||
+                y < b.y - kTiny || y + row > top + kTiny) {
+                return;
+            }
+            for (const Rect& n : p.notes) {
+                if (x < n.x + n.width + apart && n.x < x + w + apart &&
+                    y < n.y + n.height + apart && n.y < y + row + apart) {
+                    return;
                 }
-                k = static_cast<std::size_t>(-1);  // look at all again
+            }
+            const double cost = covered(p, series, note_panel(r)) +
+                                0.25 * away;
+            if (!best || cost < least - 1e-6) {
+                best = r;
+                least = cost;
+            }
+        };
+        if (s.horizontal) {
+            const double y = b.y + t * b.height;
+            const double wide = s.line_width_pt.value_or(
+                                    theme_.line_width_pt) * kMmPerPt;
+            const double above = y + 0.5 * wide + 0.6 * gap;
+            const double below = y - 0.5 * wide - 0.6 * gap - row;
+            auto both = [&](double x) {
+                consider(x, above, right - gap - w - x);
+                // Above is the usual side.
+                consider(x, below, right - gap - w - x + 0.1 * em);
+            };
+            both(std::max(right - gap - w, b.x));
+            for (const Rect& n : p.notes) both(n.x - gap - w);
+            return best;
+        }
+        const double x = b.x + t * b.width;
+        const double first = std::max(top - gap - row, b.y);
+        // Left of its line and right of another one, a text seems to belong
+        // to the other: rather cross a line on the usual side.
+        double unclear = 0.0;
+        for (const Series& other : series) {
+            if (other.kind != SeriesKind::Rule || other.horizontal) continue;
+            const double away =
+                x - b.x - p.x.place(other.x[0]) * b.width;
+            if (away > 1e-6 && away < w + 2.0 * gap + 2.0 * em) {
+                unclear = 6.0 * row;
             }
         }
-        p.notes.push_back(r);
-        sheet_.items.emplace_back(filled(rectangle(grown(r, 0.1 * em)),
-                                         theme_.legend_background,
-                                         "rule-panel"));
-        text({r.x, r.y + kDescent * em}, theme_.label_size_pt, s.text,
-             theme_.text, HAlign::Left, VAlign::Baseline, "rule-text");
+        for (int k = 0; k < kTextRows; ++k) {
+            const double down = k * (row + 0.3 * em);
+            consider(x + gap, first - down, down);
+            consider(x - gap - w, first - down, down + unclear);
+        }
+        // No side has room for it: on the line.
+        const double on = std::clamp(x - 0.5 * w, b.x, right - w);
+        for (int k = 0; k < kTextRows && !best; ++k) {
+            const double down = k * (row + 0.3 * em);
+            consider(on, first - down, down);
+        }
+        return best;
     }
 
     void emit_line(const std::vector<Point>& points,
@@ -763,8 +989,14 @@ public:
         if (entries.empty()) {
             from_series(series, p.colors, o.marker_scale, entries);
         }
-        if (o.loc != Loc::OutsideBelow || o.columns > 0) {
+        if (o.columns > 0) {
             return legend_box(std::move(entries), o.columns, o.title);
+        }
+        if (o.loc == Loc::OutsideRight) {
+            return legend_box(std::move(entries), p.legend_columns, o.title);
+        }
+        if (o.loc != Loc::OutsideBelow) {
+            return inside_legend(entries, p.box.width, p.box.height, o.title);
         }
         for (int n = static_cast<int>(entries.size());; --n) {
             LegendBox box = legend_box(entries, n, o.title);
@@ -788,8 +1020,189 @@ public:
         }
         p.legend_gap = p.margins.right + theme_.panel_gap_pt * kMmPerPt;
         p.margins.right = p.legend_gap + box.width;
+        p.tall_legend =
+            p.margins.bottom < box.height - p.box.height;
         p.margins.bottom =
             std::max(p.margins.bottom, box.height - p.box.height);
+    }
+
+    /// Where a legend beside or below the panel stands.
+    [[nodiscard]] static Rect outside_legend(const Panel& p,
+                                             const LegendBox& box, Loc loc) {
+        if (loc == Loc::OutsideRight) {
+            return {p.box.x + p.box.width + p.legend_gap,
+                    p.box.y + p.box.height - box.height, box.width,
+                    box.height};
+        }
+        return {p.box.x + 0.5 * (p.box.width - box.width),
+                p.box.y - p.legend_gap - box.height, box.width, box.height};
+    }
+
+    /// Whether a rectangle in the panel is free of data: lines with their
+    /// width, points, bars and texts.
+    [[nodiscard]] bool is_free(const Panel& p,
+                               const std::vector<Series>& series,
+                               const Rect& r) const {
+        auto apart = [&r](const Rect& b) {
+            return b.x >= r.x + r.width || r.x >= b.x + b.width ||
+                   b.y >= r.y + r.height || r.y >= b.y + b.height;
+        };
+        if (!std::ranges::all_of(p.notes, apart)) return false;
+        for (std::size_t k = 0; k < series.size(); ++k) {
+            const Series& s = series[k];
+            for (const Block& b : p.bars.blocks[k]) {
+                const Rect bar = block_box(p, s, b);
+                if (bar.width > 0.0 && bar.height > 0.0 && !apart(bar)) {
+                    return false;
+                }
+            }
+            const double wide = s.line_width_pt.value_or(
+                                    theme_.line_width_pt) * kMmPerPt;
+            if (s.kind == SeriesKind::Rule) {
+                const Rect q = grown(r, 0.5 * wide);
+                const double x = s.horizontal ? q.x : spot(p, s.x[0], 0.0).x;
+                const double y = s.horizontal ? spot(p, 0.0, s.y[0]).y : q.y;
+                if (x >= q.x && x <= q.x + q.width && y >= q.y &&
+                    y <= q.y + q.height) {
+                    return false;
+                }
+            }
+            if (s.kind != SeriesKind::Curve) continue;
+            const double size = s.marker == Marker::None
+                                    ? 0.0
+                                    : s.marker_size_pt.value_or(
+                                          theme_.marker_size_pt) * kMmPerPt;
+            const Rect line = grown(r, 0.5 * wide);
+            const Rect near = grown(r, 0.5 * size);
+            Point last{};
+            bool have = false;
+            for (std::size_t i = 0; i < s.x.size(); ++i) {
+                const Point q = spot(p, s.x[i], s.y[i]);
+                const bool ok = finite(q);
+                if (ok && s.line && have &&
+                    detail::length_inside(last, q, line) > 0.0) {
+                    return false;
+                }
+                if (ok && size > 0.0 && q.x >= near.x && q.y >= near.y &&
+                    q.x <= near.x + near.width &&
+                    q.y <= near.y + near.height) {
+                    return false;
+                }
+                last = q;
+                have = ok;
+            }
+        }
+        return true;
+    }
+
+    /// The peaks and dips of the lines on the page, for the choice between
+    /// places that all cover something.
+    struct Peak {
+        std::vector<Point> at;  ///< The points of one line close to its end.
+        double weight;          ///< 1 for the end further from the middle.
+    };
+    [[nodiscard]] std::vector<Peak> peaks(
+        const Panel& p, const std::vector<Series>& series) const {
+        std::vector<Peak> out;
+        for (const Series& s : series) {
+            if (s.kind != SeriesKind::Curve || !s.line) continue;
+            std::vector<Point> all;
+            std::vector<double> y;
+            for (std::size_t i = 0; i < s.x.size(); ++i) {
+                const Point q = spot(p, s.x[i], s.y[i]);
+                if (!finite(q) || q.x < p.box.x ||
+                    q.x > p.box.x + p.box.width) {
+                    continue;
+                }
+                all.push_back(q);
+                y.push_back(q.y);
+            }
+            if (all.size() < 3) continue;
+            const auto half = y.begin() +
+                              static_cast<std::ptrdiff_t>(y.size() / 2);
+            std::ranges::nth_element(y, half);
+            const double middle = *half;
+            const auto [low, high] = std::ranges::minmax(y);
+            const double most = std::max(high - middle, middle - low);
+            if (!(high - low > 0.05 * p.box.height)) continue;  // flat
+            for (const double end : {high, low}) {
+                Peak peak{{}, std::abs(end - middle) / most};
+                if (peak.weight < 0.5) continue;
+                for (const Point q : all) {
+                    if (std::abs(q.y - end) <= 0.02 * (high - low)) {
+                        peak.at.push_back(q);
+                    }
+                }
+                out.push_back(std::move(peak));
+            }
+        }
+        return out;
+    }
+
+    /// Place for a legend: one of nine at the sides and in the middle, or
+    /// any other, that covers no data. When there is none, the one of the
+    /// nine that hides least; hiding a peak counts like a line around half
+    /// the legend.
+    [[nodiscard]] Point best_place(const Panel& p,
+                                   const std::vector<Series>& series,
+                                   const LegendBox& box) const {
+        auto area = [&](Point at) {
+            return Rect{at.x, at.y - box.height, box.width, box.height};
+        };
+        std::vector<Point> usual;
+        for (const Loc loc :
+             {Loc::UpperRight, Loc::UpperLeft, Loc::LowerLeft,
+              Loc::LowerRight, Loc::CenterRight, Loc::CenterLeft,
+              Loc::UpperCenter, Loc::LowerCenter, Loc::Center}) {
+            usual.push_back(corner(p.box, box, loc));
+        }
+        for (const Point at : usual) {
+            if (is_free(p, series, area(at))) return at;
+        }
+        // Between them, the closest to one of the nine first.
+        const Point low = usual[2], high = usual[0];
+        std::vector<std::pair<double, Point>> others;
+        constexpr int kSteps = 16;
+        for (int j = kSteps; j >= 0; --j) {
+            for (int i = kSteps; i >= 0; --i) {
+                const Point at{low.x + (high.x - low.x) * i / kSteps,
+                               low.y + (high.y - low.y) * j / kSteps};
+                double near = std::numeric_limits<double>::infinity();
+                for (const Point q : usual) {
+                    const double dx = at.x - q.x, dy = at.y - q.y;
+                    near = std::min(near, dx * dx + dy * dy);
+                }
+                others.emplace_back(near, at);
+            }
+        }
+        std::ranges::stable_sort(others, [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        for (const auto& [distance, at] : others) {
+            if (is_free(p, series, area(at))) return at;
+        }
+        const std::vector<Peak> all = peaks(p, series);
+        double least = std::numeric_limits<double>::infinity();
+        Point best = usual[0];
+        for (const Point at : usual) {
+            const Rect r = area(at);
+            double cost = covered(p, series, r);
+            for (const Peak& peak : all) {
+                const auto hidden = std::ranges::count_if(
+                    peak.at, [&r](Point q) {
+                        return q.x >= r.x && q.x <= r.x + r.width &&
+                               q.y >= r.y && q.y <= r.y + r.height;
+                    });
+                cost += peak.weight * (r.width + r.height) *
+                        static_cast<double>(hidden) /
+                        static_cast<double>(peak.at.size());
+            }
+            if (cost < least - 1e-6) {
+                least = cost;
+                best = at;
+            }
+        }
+        return best;
     }
 
     void draw_panel_legend(const Panel& p, const std::vector<Series>& series,
@@ -797,33 +1210,20 @@ public:
         const LegendBox box = panel_legend(p, series, o);
         if (box.entries.empty()) return;
         if (o.loc == Loc::OutsideRight) {
-            draw_legend(box, {p.box.x + p.box.width + p.legend_gap,
-                              p.box.y + p.box.height});
+            const Rect r = outside_legend(p, box, o.loc);
+            draw_legend(box, {r.x, p.box.y + p.box.height});
             return;
         }
         if (o.loc == Loc::OutsideBelow) {
-            draw_legend(box, {p.box.x + 0.5 * (p.box.width - box.width),
-                              p.box.y - p.legend_gap});
+            const Rect r = outside_legend(p, box, o.loc);
+            draw_legend(box, {r.x, p.box.y - p.legend_gap});
             return;
         }
         auto area = [&](Point at) {
             return Rect{at.x, at.y - box.height, box.width, box.height};
         };
         Point at = corner(p.box, box, o.loc);
-        if (o.loc == Loc::Best) {
-            double least = std::numeric_limits<double>::infinity();
-            for (const Loc loc :
-                 {Loc::UpperRight, Loc::UpperLeft, Loc::LowerLeft,
-                  Loc::LowerRight, Loc::CenterRight, Loc::CenterLeft,
-                  Loc::UpperCenter, Loc::LowerCenter, Loc::Center}) {
-                const Point c = corner(p.box, box, loc);
-                const double cost = covered(p, series, area(c));
-                if (cost < least - 1e-6) {
-                    least = cost;
-                    at = c;
-                }
-            }
-        }
+        if (o.loc == Loc::Best) at = best_place(p, series, box);
         sheet_.items.emplace_back(filled(rectangle(area(at)),
                                          theme_.legend_background,
                                          "legend"));
@@ -834,7 +1234,14 @@ public:
 /// Limits around images, bars and data. Nothing is added at an edge that
 /// belongs to an image or to the base of bars.
 std::pair<double, double> firm_limits(const Range& firm, const Range& data,
-                                      double margin) {
+                                      Scale scale, double margin) {
+    if (scale == Scale::Log) {
+        const double a = std::min(firm.low, data.low);
+        const double b = std::max(firm.high, data.high);
+        const double more = std::pow(b / a, margin);
+        return {a < firm.low ? std::max(a / more, 1e-307) : a,
+                b > firm.high ? std::min(b * more, 1e308) : b};
+    }
     const double limit = 0.4 * std::numeric_limits<double>::max();
     const double low = std::max(std::min(firm.low, data.low), -limit);
     const double high = std::min(std::max(firm.high, data.high), limit);
@@ -961,6 +1368,28 @@ Expected<void> check_series(const Series& s, std::size_t index,
     }
     if (bad || (!s.dash.pattern.empty() && !(sum > 0.0))) {
         return invalid(at + ": a dash needs pairs of lengths >= 0");
+    }
+    return {};
+}
+
+/// The sizes of the lists of pcolormesh().
+Expected<void> check_mesh(const ImagePlot& im, const std::string& at) {
+    const auto rows = static_cast<std::size_t>(im.rows);
+    const auto columns = static_cast<std::size_t>(im.columns);
+    if (im.slanted) {
+        if (rows < 2 || columns < 2) {
+            return invalid(at + ": at least 2 rows and 2 columns are needed");
+        }
+        if (im.x.size() != rows * columns || im.y.size() != rows * columns) {
+            return invalid(at + ": as many x and y as values are needed");
+        }
+        return {};
+    }
+    const bool centres = im.x.size() == columns && im.y.size() == rows;
+    const bool edges = im.x.size() == columns + 1 && im.y.size() == rows + 1;
+    if (!centres && !edges) {
+        return invalid(at + ": x and y must be the centres of all columns "
+                            "and rows, or their edges, one more of each");
     }
     return {};
 }
@@ -1102,7 +1531,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     }
     if (theme.cycle.empty()) return invalid("the theme has no colours");
     for (const double v :
-         {theme.title_size_pt, theme.label_size_pt, theme.tick_size_pt,
+         {theme.title_size_pt, theme.suptitle_size_pt, theme.note_size_pt,
+          theme.marker_edge_width_pt, theme.label_size_pt, theme.tick_size_pt,
           theme.legend_size_pt, theme.readout_name_size_pt,
           theme.readout_value_size_pt, theme.line_width_pt, theme.marker_size_pt,
           theme.frame_width_pt, theme.grid_width_pt}) {
@@ -1162,6 +1592,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 return invalid(at + ": the place of the line is not a finite "
                                     "number");
             }
+            if (s.kind == SeriesKind::Band) {
+                const std::vector<double>& ends = s.horizontal ? s.y : s.x;
+                if (std::isnan(ends[0]) || std::isnan(ends[1]) ||
+                    (std::isinf(ends[0]) && ends[0] == ends[1])) {
+                    return invalid(at + ": the ends of a band must be two "
+                                        "numbers, or infinite on opposite "
+                                        "sides");
+                }
+            }
             if (s.kind == SeriesKind::Bars) {
                 if ((s.horizontal ? a.y : a.x).scale == Scale::Log) {
                     return invalid(at + ": bars need a linear axis along "
@@ -1193,6 +1632,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                " values, there are " +
                                std::to_string(im.values.size()));
             }
+            if (!(im.options.opacity >= 0.0 && im.options.opacity <= 1.0)) {
+                return invalid(at + ": opacity must be between 0 and 1");
+            }
+            if (im.mesh) {
+                if (Expected<void> ok = check_mesh(im, at); !ok) {
+                    return unexpected(ok.error());
+                }
+                continue;
+            }
             const Extent e = im.extent();
             for (const double d : {e.right - e.left, e.top - e.bottom}) {
                 if (!std::isfinite(d) || d == 0.0) {
@@ -1200,12 +1648,10 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                         "that differ");
                 }
             }
-            if (!(im.options.opacity >= 0.0 && im.options.opacity <= 1.0)) {
-                return invalid(at + ": opacity must be between 0 and 1");
-            }
             if (a.x.scale == Scale::Log || a.y.scale == Scale::Log) {
-                return invalid(at + ": images need linear axes; for colours "
-                                    "on a log scale use Scaling::Log");
+                return invalid(at + ": imshow() needs linear axes; use "
+                                    "pcolormesh(), or for colours on a log "
+                                    "scale Scaling::Log");
             }
         }
         if (a.colorbar) {
@@ -1300,11 +1746,49 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
     }
 
+    // The title and the note, broken into lines as wide as the page.
+    const double edge = theme.edge_pad_pt * kMmPerPt;
+    const double title_size = theme.suptitle_size_pt * kMmPerPt;
+    const double note_size = theme.note_size_pt * kMmPerPt;
+    std::vector<std::string> title = split_lines(f.suptitle);
+    std::vector<std::string> note = split_lines(f.note);
+    for (const std::string& s : title) {
+        if (Expected<void> ok = check_text(s, FontWeight::Bold,
+                                           "figure title"); !ok) {
+            return unexpected(ok.error());
+        }
+    }
+    for (const std::string& s : note) {
+        if (Expected<void> ok = check_text(s, FontWeight::Regular, "note");
+            !ok) {
+            return unexpected(ok.error());
+        }
+    }
+    title = wrap_lines(title, title_size, FontWeight::Bold,
+                       o.width_mm - 2.0 * edge);
+    note = wrap_lines(note, note_size, FontWeight::Regular,
+                      o.width_mm - 2.0 * edge);
+    // The title takes its height from the panels; the note makes the page
+    // higher.
+    const double head =
+        title.empty() ? 0.0
+                      : capital(title_size) +
+                            kLineStep * title_size *
+                                static_cast<double>(title.size() - 1) +
+                            theme.suptitle_pad_pt * kMmPerPt;
+    const double foot =
+        note.empty() ? 0.0
+                     : theme.note_pad_pt * kMmPerPt + capital(note_size) +
+                           kLineStep * note_size *
+                               static_cast<double>(note.size() - 1) +
+                           kDescent * note_size;
+    const double page_height = o.height_mm + foot;
+
     Layout lay(o);
     lay.sheet_.width_mm = o.width_mm;
-    lay.sheet_.height_mm = o.height_mm;
+    lay.sheet_.height_mm = page_height;
     lay.sheet_.items.emplace_back(
-        filled(rectangle({0.0, 0.0, o.width_mm, o.height_mm}),
+        filled(rectangle({0.0, 0.0, o.width_mm, page_height}),
                theme.background, "background"));
 
     // 2. Colours and limits.
@@ -1324,7 +1808,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             Color c = theme.muted;
             if (s.color) {
                 c = *s.color;
-            } else if (s.kind != SeriesKind::Rule) {
+            } else if (s.kind != SeriesKind::Rule &&
+                       s.kind != SeriesKind::Band) {
                 c = theme.cycle[next++ % theme.cycle.size()];
             }
             panels[i].colors.push_back(with_opacity(c, opacity));
@@ -1346,6 +1831,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                                             mapper.error().message});
             }
             panels[i].mappers.push_back(*mapper);
+            panels[i].meshes.emplace_back();
+            if (!im.mesh) continue;
+            auto mesh = detail::make_mesh(im, a.x.scale, a.y.scale);
+            if (!mesh) {
+                return invalid(panel_name(a) + ", image " +
+                               std::to_string(k + 1) + ": " +
+                               mesh.error().message);
+            }
+            panels[i].meshes.back() = std::move(*mesh);
         }
         if (a.colorbar) {
             const ImageOptions& im = a.images.back().options;
@@ -1356,7 +1850,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         panels[i].x.whole = panels[i].y.whole =
             !a.images.empty() &&
             std::ranges::none_of(a.images, [](const ImagePlot& im) {
-                return im.options.extent.has_value();
+                return im.mesh || im.options.extent.has_value();
             });
         panels[i].x.scale = a.x.scale;
         panels[i].y.scale = a.y.scale;
@@ -1395,7 +1889,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             if (group[g] != g) continue;
             // `firm`: no space is added at its ends.
             Range data, images, firm;
-            bool turned = false, whole = false;
+            bool turned = false, whole = false, linear = false;
             const std::vector<std::string>* names = nullptr;
             const AxisSettings* ticks = nullptr;
             std::optional<std::pair<double, double>> set;
@@ -1409,8 +1903,15 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 if (mine.limits) set = mine.limits;
                 if (mine.ticks && ticks == nullptr) ticks = &mine;
                 whole = whole || (horizontal ? panels[i].x : panels[i].y).whole;
-                for (const ImagePlot& im : f.axes[i]->data_->images) {
-                    const Extent e = im.extent();
+                const std::vector<ImagePlot>& all = f.axes[i]->data_->images;
+                for (std::size_t k = 0; k < all.size(); ++k) {
+                    Extent e;
+                    if (const auto& mesh = panels[i].meshes[k]) {
+                        e = {mesh->left, mesh->right, mesh->bottom, mesh->top};
+                    } else {
+                        e = all[k].extent();
+                        linear = true;
+                    }
                     const double a = horizontal ? e.left : e.bottom;
                     const double b = horizontal ? e.right : e.top;
                     if (images.empty()) turned = a > b;
@@ -1423,6 +1924,18 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                     const bool along = s.horizontal != horizontal;
                     if (s.kind == SeriesKind::Rule && along) {
                         data.add(horizontal ? s.x[0] : s.y[0], mine.scale);
+                    }
+                    if (s.kind == SeriesKind::Band && along) {
+                        // An open end leaves the limits alone.
+                        const auto& ends = horizontal ? s.x : s.y;
+                        Range both;
+                        both.add(ends[0], mine.scale);
+                        if (both.empty()) continue;
+                        both = {};
+                        both.add(ends[1], mine.scale);
+                        if (both.empty()) continue;
+                        data.add(ends[0], mine.scale);
+                        data.add(ends[1], mine.scale);
                     }
                     if (s.kind == SeriesKind::Bars && along &&
                         !s.names.empty()) {
@@ -1463,8 +1976,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                     }
                 }
             }
-            if (!images.empty() && settings(g).scale == Scale::Log) {
-                return invalid("an axis shared with an image must be linear");
+            if (linear && settings(g).scale == Scale::Log) {
+                return invalid("an axis shared with imshow() must be linear");
             }
             if (!images.empty()) {
                 firm.add(images.low, Scale::Linear);
@@ -1474,7 +1987,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
                 firm.empty()
                     ? automatic_limits(data, settings(g).scale,
                                        theme.data_margin)
-                    : firm_limits(firm, data, theme.data_margin);
+                    : firm_limits(firm, data, settings(g).scale,
+                                  theme.data_margin);
             if (turned) std::swap(limits.first, limits.second);
             if (set) limits = *set;
             for (std::size_t i = g; i < n; ++i) {
@@ -1535,7 +2049,6 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     }
 
     // 3. The legend below the panels takes its height from the page.
-    const double edge = theme.edge_pad_pt * kMmPerPt;
     LegendBox below;
     double lowest = edge;
     if (f.legend) {
@@ -1562,6 +2075,11 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             }
             below = lay.legend_box(std::move(entries), columns,
                                    f.legend->title);
+            if (below.width > o.width_mm) {
+                return invalid("the legend of the figure is wider than the "
+                               "page; make the page wider, the labels "
+                               "shorter or the columns fewer");
+            }
             lowest = edge + below.height;
         }
     }
@@ -1572,13 +2090,11 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     Tracks columns(static_cast<std::size_t>(std::max(f.columns, 1)));
     Tracks rows(static_cast<std::size_t>(std::max(f.rows, 1)));
     columns.gap = rows.gap = theme.panel_gap_pt * kMmPerPt;
-    (void)columns.distribute(0.8 * o.width_mm, f.share.width_ratios);
-    (void)rows.distribute(0.8 * o.height_mm, f.share.height_ratios);
     auto cell_box = [&](const Cell& c) {
         const double w = columns.length(c.column, c.column_span);
         const double h = rows.length(c.row, c.row_span);
         return Rect{columns.at(static_cast<std::size_t>(c.column)),
-                    o.height_mm - rows.at(static_cast<std::size_t>(c.row)) - h,
+                    page_height - rows.at(static_cast<std::size_t>(c.row)) - h,
                     w, h};
     };
     // Size of an equally scaled panel inside its cell.
@@ -1587,146 +2103,277 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             std::min(b.width / p.x.extent(), b.height / p.y.extent());
         return PageSize{unit * p.x.extent(), unit * p.y.extent()};
     };
-    for (std::size_t i = 0; i < n; ++i) {
-        panels[i].box = cell_box(f.axes[i]->data_->cell);
-    }
-    for (std::size_t i = 0; i < polar.size(); ++i) {
-        (void)polar[i].place(cell_box(f.polar[i]->plot_->cell));
-    }
-    std::vector<Rect> readout_boxes;
-    for (const auto& [cell, values] : f.readouts) {
-        readout_boxes.push_back(cell_box(cell));
-    }
+    std::vector<Rect> readout_boxes(f.readouts.size());
     const bool empty =
         n == 0 && polar.empty() && space.empty() && f.readouts.empty();
-    for (int round = 0; round < 5 && !empty; ++round) {
+    // The sizes for the present number of columns in the legends.
+    auto size_panels = [&]() -> Expected<void> {
         for (Tracks* t : {&columns, &rows}) {
             std::ranges::fill(t->before, 0.0);
             std::ranges::fill(t->after, 0.0);
-            t->start = edge;
+            t->start = 0.0;
         }
+        (void)columns.distribute(0.8 * o.width_mm, f.share.width_ratios);
+        (void)rows.distribute(0.8 * o.height_mm, f.share.height_ratios);
         for (std::size_t i = 0; i < n; ++i) {
-            const Axes::Data& a = *f.axes[i]->data_;
-            Panel& p = panels[i];
-            if (round < 4) {
-                lay.make_ticks(p.x, *tick_settings[0][i], p.box.width, true);
-                lay.make_ticks(p.y, *tick_settings[1][i], p.box.height,
-                               false);
-                if (p.bar) {
-                    make_bar_ticks(*p.bar, *a.colorbar, theme, p.box.height);
-                }
-            }
-            lay.measure(p, a.x, a.y, a.title);
-            if (p.bar) {
-                const Margins m = bar_margins(*p.bar, *a.colorbar, theme,
-                                              p.box.height);
-                p.margins.right = std::max(p.margins.right, m.right);
-                p.margins.top = std::max(p.margins.top, m.top);
-                p.margins.bottom = std::max(p.margins.bottom, m.bottom);
-            }
-            if (a.legend && (a.legend->loc == Loc::OutsideRight ||
-                             a.legend->loc == Loc::OutsideBelow)) {
-                lay.measure_legend(p, a.series, *a.legend);
-            }
-            columns.need_before(a.cell.column, p.margins.left);
-            columns.need_after(a.cell.column, a.cell.column_span,
-                               p.margins.right);
-            rows.need_before(a.cell.row, p.margins.top);
-            rows.need_after(a.cell.row, a.cell.row_span, p.margins.bottom);
+            panels[i].box = cell_box(f.axes[i]->data_->cell);
         }
         for (std::size_t i = 0; i < polar.size(); ++i) {
-            if (round < 4) polar[i].make_ticks();
-            const Margins m = polar[i].measure();
-            const Cell& c = f.polar[i]->plot_->cell;
-            columns.need_before(c.column, m.left);
-            columns.need_after(c.column, c.column_span, m.right);
-            rows.need_before(c.row, m.top);
-            rows.need_after(c.row, c.row_span, m.bottom);
-        }
-        for (std::size_t i = 0; i < space.size(); ++i) {
-            rows.need_before(f.space[i]->plot_->cell.row, space[i].top());
-        }
-        for (std::size_t i = 0; i < f.readouts.size(); ++i) {
-            const auto& [cell, values] = f.readouts[i];
-            const PageSize size = lay.readout_size(values);
-            columns.need_after(cell.column, cell.column_span,
-                               size.width_mm - readout_boxes[i].width);
-            rows.need_after(cell.row, cell.row_span,
-                            size.height_mm - readout_boxes[i].height);
-        }
-        const double width = o.width_mm - 2.0 * edge;
-        const double height = o.height_mm - edge - lowest;
-        const Unexpected<Error> too_small =
-            invalid("the figure is too small for its labels; make it "
-                    "larger or the text smaller");
-        if (!columns.distribute(width, f.share.width_ratios) ||
-            !rows.distribute(height, f.share.height_ratios)) {
-            return too_small;
-        }
-        // Where another panel follows the width or height of an equally
-        // scaled one, the whole column or row gets that size.
-        for (const bool horizontal : {true, false}) {
-            Tracks& tracks = horizontal ? columns : rows;
-            const std::vector<std::size_t>& group = groups[horizontal ? 0 : 1];
-            auto run = [&](std::size_t i) {
-                const Cell& c = f.axes[i]->data_->cell;
-                return horizontal ? std::pair{c.column, c.column_span}
-                                  : std::pair{c.row, c.row_span};
-            };
-            std::map<std::pair<int, int>, double> wanted;
-            for (std::size_t i = 0; i < n; ++i) {
-                if (!f.axes[i]->data_->equal()) continue;
-                bool followed = false;
-                for (std::size_t k = 0; k < n; ++k) {
-                    followed = followed ||
-                               (k != i && group[k] == group[i] &&
-                                run(k) == run(i) &&
-                                !f.axes[k]->data_->equal());
-                }
-                if (!followed) continue;
-                const PageSize size =
-                    fitted(panels[i], cell_box(f.axes[i]->data_->cell));
-                double& w = wanted[run(i)];
-                w = std::max(w, horizontal ? size.width_mm : size.height_mm);
-            }
-            for (const auto& [where, size] : wanted) {
-                tracks.shrink(where.first, where.second, size);
-            }
-            // Keep the panels in the middle of the page.
-            const int all = static_cast<int>(tracks.size.size());
-            const double used = tracks.before.front() +
-                                tracks.length(0, all) + tracks.after.back();
-            tracks.start =
-                edge + 0.5 * ((horizontal ? width : height) - used);
-        }
-        for (std::size_t i = 0; i < n; ++i) {
-            Panel& p = panels[i];
-            const Axes::Data& a = *f.axes[i]->data_;
-            Rect b = cell_box(a.cell);
-            if (!(b.width >= kMinPanel) || !(b.height >= kMinPanel)) {
-                return too_small;
-            }
-            if (a.equal()) {
-                const PageSize s = fitted(p, b);
-                b = {b.x + 0.5 * (b.width - s.width_mm),
-                     b.y + 0.5 * (b.height - s.height_mm), s.width_mm,
-                     s.height_mm};
-                if (!(b.width >= kMinPanel) || !(b.height >= kMinPanel)) {
-                    return invalid(panel_name(a) +
-                                   ": equal scaling leaves less than 2 mm; "
-                                   "the ranges of x and y differ too much. "
-                                   "Use Aspect::Auto to fill the panel");
-                }
-            }
-            p.box = b;
-        }
-        for (std::size_t i = 0; i < polar.size(); ++i) {
-            if (!polar[i].place(cell_box(f.polar[i]->plot_->cell))) {
-                return too_small;
-            }
+            (void)polar[i].place(cell_box(f.polar[i]->plot_->cell));
         }
         for (std::size_t i = 0; i < f.readouts.size(); ++i) {
             readout_boxes[i] = cell_box(f.readouts[i].first);
+        }
+        int rounds = 5;
+        for (int round = 0; round < rounds && !empty; ++round) {
+            for (Tracks* t : {&columns, &rows}) {
+                std::ranges::fill(t->before, 0.0);
+                std::ranges::fill(t->after, 0.0);
+                t->start = edge;
+            }
+            rows.start = edge + head;
+            for (std::size_t i = 0; i < n; ++i) {
+                const Axes::Data& a = *f.axes[i]->data_;
+                Panel& p = panels[i];
+                if (round + 1 < rounds) {
+                    lay.make_ticks(p.x, *tick_settings[0][i], p.box.width,
+                                   true);
+                    lay.make_ticks(p.y, *tick_settings[1][i], p.box.height,
+                                   false);
+                    if (p.bar) {
+                        make_bar_ticks(*p.bar, *a.colorbar, theme,
+                                       p.box.height);
+                    }
+                }
+                lay.measure(p, a.x, a.y, a.title);
+                if (p.bar) {
+                    const Margins m = bar_margins(*p.bar, *a.colorbar, theme,
+                                                  p.box.height);
+                    p.margins.right = std::max(p.margins.right, m.right);
+                    p.margins.top = std::max(p.margins.top, m.top);
+                    p.margins.bottom = std::max(p.margins.bottom, m.bottom);
+                }
+                if (a.legend && (a.legend->loc == Loc::OutsideRight ||
+                                 a.legend->loc == Loc::OutsideBelow)) {
+                    lay.measure_legend(p, a.series, *a.legend);
+                    // Such a legend pushes the rows apart step by step.
+                    if (a.legend->loc == Loc::OutsideRight && p.tall_legend) {
+                        rounds = 20;
+                    }
+                }
+                columns.need_before(a.cell.column, p.margins.left);
+                columns.need_after(a.cell.column, a.cell.column_span,
+                                   p.margins.right);
+                rows.need_before(a.cell.row, p.margins.top);
+                rows.need_after(a.cell.row, a.cell.row_span, p.margins.bottom);
+            }
+            for (std::size_t i = 0; i < polar.size(); ++i) {
+                if (round + 1 < rounds) polar[i].make_ticks();
+                const Margins m = polar[i].measure();
+                const Cell& c = f.polar[i]->plot_->cell;
+                columns.need_before(c.column, m.left);
+                columns.need_after(c.column, c.column_span, m.right);
+                rows.need_before(c.row, m.top);
+                rows.need_after(c.row, c.row_span, m.bottom);
+            }
+            for (std::size_t i = 0; i < space.size(); ++i) {
+                rows.need_before(f.space[i]->plot_->cell.row, space[i].top());
+            }
+            for (std::size_t i = 0; i < f.readouts.size(); ++i) {
+                const auto& [cell, values] = f.readouts[i];
+                const PageSize size = lay.readout_size(values);
+                columns.need_after(cell.column, cell.column_span,
+                                   size.width_mm - readout_boxes[i].width);
+                rows.need_after(cell.row, cell.row_span,
+                                size.height_mm - readout_boxes[i].height);
+            }
+            const double width = o.width_mm - 2.0 * edge;
+            const double height = o.height_mm - edge - head - lowest;
+            const Unexpected<Error> too_small =
+                invalid("the figure is too small for its labels; make it "
+                        "larger or the text smaller");
+            if (!columns.distribute(width, f.share.width_ratios) ||
+                !rows.distribute(height, f.share.height_ratios)) {
+                return too_small;
+            }
+            // Where another panel follows the width or height of an equally
+            // scaled one, the whole column or row gets that size.
+            for (const bool horizontal : {true, false}) {
+                Tracks& tracks = horizontal ? columns : rows;
+                const std::vector<std::size_t>& group =
+                    groups[horizontal ? 0 : 1];
+                auto run = [&](std::size_t i) {
+                    const Cell& c = f.axes[i]->data_->cell;
+                    return horizontal ? std::pair{c.column, c.column_span}
+                                      : std::pair{c.row, c.row_span};
+                };
+                std::map<std::pair<int, int>, double> wanted;
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (!f.axes[i]->data_->equal()) continue;
+                    bool followed = false;
+                    for (std::size_t k = 0; k < n; ++k) {
+                        followed = followed ||
+                                   (k != i && group[k] == group[i] &&
+                                    run(k) == run(i) &&
+                                    !f.axes[k]->data_->equal());
+                    }
+                    if (!followed) continue;
+                    const PageSize size =
+                        fitted(panels[i], cell_box(f.axes[i]->data_->cell));
+                    double& w = wanted[run(i)];
+                    w = std::max(w, horizontal ? size.width_mm
+                                               : size.height_mm);
+                }
+                for (const auto& [where, size] : wanted) {
+                    tracks.shrink(where.first, where.second, size);
+                }
+                // Keep the panels in the middle of the page.
+                const int all = static_cast<int>(tracks.size.size());
+                const double used = tracks.before.front() +
+                                    tracks.length(0, all) + tracks.after.back();
+                tracks.start =
+                    edge + (horizontal ? 0.0 : head) +
+                    0.5 * ((horizontal ? width : height) - used);
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                Panel& p = panels[i];
+                const Axes::Data& a = *f.axes[i]->data_;
+                Rect b = cell_box(a.cell);
+                if (!(b.width >= kMinPanel) || !(b.height >= kMinPanel)) {
+                    return too_small;
+                }
+                if (a.equal()) {
+                    const PageSize s = fitted(p, b);
+                    b = {b.x + 0.5 * (b.width - s.width_mm),
+                         b.y + 0.5 * (b.height - s.height_mm), s.width_mm,
+                         s.height_mm};
+                    if (!(b.width >= kMinPanel) || !(b.height >= kMinPanel)) {
+                        return invalid(panel_name(a) +
+                                       ": equal scaling leaves less than 2 mm; "
+                                       "the ranges of x and y differ too much. "
+                                       "Use Aspect::Auto to fill the panel");
+                    }
+                }
+                p.box = b;
+            }
+            for (std::size_t i = 0; i < polar.size(); ++i) {
+                if (!polar[i].place(cell_box(f.polar[i]->plot_->cell))) {
+                    return too_small;
+                }
+            }
+            for (std::size_t i = 0; i < f.readouts.size(); ++i) {
+                readout_boxes[i] = cell_box(f.readouts[i].first);
+            }
+        }
+        return {};
+    };
+
+    // Legends must stay on the page. Those beside a panel get more columns
+    // when they are too high for it.
+    const double tolerance = 0.5 * edge;
+    const double page_room = o.height_mm - edge - head - lowest;
+    // Room from a panel to the page's edges and to the row below it.
+    auto too_far = [&](const Rect& r, const Cell& c) {
+        const Rect cell = cell_box(c);
+        const int last = c.row + c.row_span;
+        const double under =
+            last == f.rows
+                ? foot + lowest - tolerance
+                : cell.y - rows.after[static_cast<std::size_t>(last) - 1] -
+                      rows.gap;
+        return r.x < tolerance ||
+               r.x + r.width > o.width_mm - tolerance || r.y < under;
+    };
+    auto legend_error = [](const std::string& panel, const char* problem) {
+        return invalid(panel + ": the legend " + problem +
+                       "; make the figure larger, the text smaller or the "
+                       "labels shorter, or choose other columns or another "
+                       "place");
+    };
+    std::string crowded;  // the first panel with a legend that is too high
+    for (;;) {
+        const Expected<void> sized = size_panels();
+        bool again = false;
+        // One legend beside a panel; it gets one more column.
+        auto look = [&](const std::string& name, bool cut, double width,
+                        int& legend_columns, bool own,
+                        std::size_t entries) -> bool {
+            const bool narrow =
+                legend_columns > 1 && width < kMinBesideLegend;
+            if (sized && !cut && !narrow) return true;
+            if (crowded.empty() && (cut || narrow)) crowded = name;
+            if (own || narrow ||
+                static_cast<std::size_t>(legend_columns) >= entries) {
+                return false;
+            }
+            ++legend_columns;
+            again = true;
+            return true;
+        };
+        bool good = true;
+        for (std::size_t i = 0; i < n; ++i) {
+            const Axes::Data& a = *f.axes[i]->data_;
+            if (!a.legend || a.legend->loc != Loc::OutsideRight) continue;
+            Panel& p = panels[i];
+            const LegendBox box = lay.panel_legend(p, a.series, *a.legend);
+            if (box.entries.empty()) continue;
+            const bool cut =
+                sized ? too_far(Layout::outside_legend(p, box, a.legend->loc),
+                                a.cell)
+                      : box.height > page_room - p.margins.top;
+            good = look(panel_name(a), cut, p.box.width, p.legend_columns,
+                        a.legend->columns > 0, box.entries.size()) && good;
+        }
+        for (std::size_t i = 0; i < polar.size(); ++i) {
+            const PolarPlot& a = *f.polar[i]->plot_;
+            if (!a.legend || a.legend->loc != Loc::OutsideRight) continue;
+            const LegendBox box = polar[i].legend_box();
+            if (box.entries.empty()) continue;
+            const bool cut = sized
+                                 ? too_far(polar[i].outside_legend(box), a.cell)
+                                 : box.height > page_room;
+            good = look(panel_name(a), cut, polar[i].size(),
+                        polar[i].legend_columns, a.legend->columns > 0,
+                        box.entries.size()) && good;
+        }
+        if (again && good) continue;
+        if (!crowded.empty() && (!good || !sized)) {
+            return legend_error(crowded, "beside it is too high");
+        }
+        if (!sized) return unexpected(sized.error());
+        break;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const Axes::Data& a = *f.axes[i]->data_;
+        if (!a.legend || a.legend->loc == Loc::OutsideRight) continue;
+        const Panel& p = panels[i];
+        const LegendBox box = lay.panel_legend(p, a.series, *a.legend);
+        if (box.entries.empty()) continue;
+        if (a.legend->loc == Loc::OutsideBelow) {
+            if (too_far(Layout::outside_legend(p, box, a.legend->loc),
+                        a.cell)) {
+                return legend_error(panel_name(a),
+                                    "below it is larger than the page");
+            }
+        } else if (box.width > p.box.width || box.height > p.box.height) {
+            return legend_error(panel_name(a),
+                                "is larger than the panel it stands in");
+        }
+    }
+    for (std::size_t i = 0; i < polar.size(); ++i) {
+        const PolarPlot& a = *f.polar[i]->plot_;
+        if (!a.legend || a.legend->loc == Loc::OutsideRight) continue;
+        const LegendBox box = polar[i].legend_box();
+        if (box.entries.empty()) continue;
+        if (a.legend->loc == Loc::Best ||
+            a.legend->loc == Loc::OutsideBelow) {
+            if (too_far(polar[i].outside_legend(box), a.cell)) {
+                return legend_error(panel_name(a),
+                                    "below it is larger than the page");
+            }
+        } else if (std::max(box.width, box.height) > polar[i].size()) {
+            return legend_error(panel_name(a),
+                                "is larger than the panel it stands in");
         }
     }
 
@@ -1744,18 +2391,29 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         const Panel& p = panels[i];
         lay.draw_background(p);
         for (std::size_t k = 0; k < a.images.size(); ++k) {
-            lay.draw_image(p, a.images[k], p.mappers[k]);
+            if (p.meshes[k]) {
+                lay.draw_cells(p, a.images[k], *p.meshes[k], p.mappers[k]);
+            } else {
+                lay.draw_image(p, a.images[k], p.mappers[k]);
+            }
+        }
+        for (std::size_t k = 0; k < a.series.size(); ++k) {
+            if (a.series[k].kind == SeriesKind::Band) {
+                lay.draw_band(p, a.series[k], p.colors[k]);
+            }
         }
         if (a.grid_shown()) lay.draw_grid(p, a.grid.value_or(false));
         lay.draw_bars(p, a.series);
+        lay.place_rule_texts(panels[i], a.series);
         for (std::size_t k = 0; k < a.series.size(); ++k) {
             const Series& s = a.series[k];
             if (s.kind == SeriesKind::Curve) {
                 lay.draw_series(p, s, p.colors[k]);
             } else if (s.kind == SeriesKind::Rule) {
-                lay.draw_rule(panels[i], a.series, k);
+                lay.draw_rule(p, s, p.colors[k]);
             }
         }
+        lay.draw_rule_texts(p);
         lay.draw_frame(p, a.x, a.y, a.title);
         if (p.bar) draw_bar(lay, p.box, *p.bar, *a.colorbar);
         if (a.legend) lay.draw_panel_legend(p, a.series, *a.legend);
@@ -1767,7 +2425,44 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         lay.draw_readout(f.readouts[i].second, {b.x, b.y + b.height});
     }
     if (!below.entries.empty()) {
-        lay.draw_legend(below, {0.5 * (o.width_mm - below.width), lowest});
+        lay.draw_legend(below, {0.5 * (o.width_mm - below.width),
+                                foot + lowest});
+    }
+    if (!title.empty()) {
+        // In line with the leftmost panel and its title, as far as the
+        // title has room there.
+        double x = empty ? edge : o.width_mm;
+        for (const Panel& p : panels) x = std::min(x, p.box.x);
+        for (const auto& a : f.polar) {
+            x = std::min(x, cell_box(a->plot_->cell).x);
+        }
+        for (const auto& a : f.space) {
+            x = std::min(x, cell_box(a->plot_->cell).x);
+        }
+        for (const Rect& r : readout_boxes) x = std::min(x, r.x);
+        for (const Item& item : lay.sheet_.items) {
+            const auto* t = std::get_if<TextItem>(&item);
+            if (t != nullptr && t->tag == "title") x = std::min(x, t->at.x);
+        }
+        for (const std::string& s : title) {
+            x = std::min(x, o.width_mm - edge -
+                                width(s, title_size, FontWeight::Bold));
+        }
+        x = std::max(x, edge);
+        double y = page_height - edge - capital(title_size);
+        for (std::string& s : title) {
+            lay.text({x, y}, theme.suptitle_size_pt, std::move(s), theme.text,
+                     HAlign::Left, VAlign::Baseline, "suptitle",
+                     FontWeight::Bold);
+            y -= kLineStep * title_size;
+        }
+    }
+    double y = edge + foot - theme.note_pad_pt * kMmPerPt -
+               capital(note_size);
+    for (std::string& s : note) {
+        lay.text({edge, y}, theme.note_size_pt, std::move(s), theme.muted,
+                 HAlign::Left, VAlign::Baseline, "note");
+        y -= kLineStep * note_size;
     }
     return std::move(lay.sheet_);
 }

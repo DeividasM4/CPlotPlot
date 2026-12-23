@@ -17,6 +17,7 @@ const detail::ColorTable& table(Colormap map) noexcept {
     case Colormap::Turbo: return detail::kTurbo;
     case Colormap::Balance: return detail::kBalance;
     case Colormap::RomaO: return detail::kRomaO;
+    case Colormap::Twilight: return detail::kTwilight;
     case Colormap::Viridis: break;
     }
     return detail::kViridis;
@@ -72,7 +73,7 @@ double apply_gamma(double t, double gamma, Colormap map) {
 
 Color sample(Colormap map, double t) noexcept {
     if (!std::isfinite(t)) return {0, 0, 0, 0};
-    if (map == Colormap::RomaO) t -= std::floor(t);
+    if (detail::cyclic(map)) t -= std::floor(t);
     const detail::ColorTable& colors = table(map);
     const auto n = static_cast<double>(colors.size());
     const double cell = std::clamp(std::floor(t * n), 0.0, n - 1.0);
@@ -89,7 +90,7 @@ Expected<ColorMapper> ColorMapper::make(std::span<const double> values,
                                         const ColorScale& scale) {
     const bool log = scale.scaling == Scaling::Log;
     const bool power = scale.scaling == Scaling::Power;
-    const bool cyclic = map == Colormap::RomaO;
+    const bool wraps = cyclic(map);
     if ((scale.vmin && !std::isfinite(*scale.vmin)) ||
         (scale.vmax && !std::isfinite(*scale.vmax))) {
         return invalid("vmin and vmax must be finite");
@@ -105,7 +106,7 @@ Expected<ColorMapper> ColorMapper::make(std::span<const double> values,
     Limits lim{};
     if (scale.vmin && scale.vmax) {
         lim = {*scale.vmin, *scale.vmax};
-    } else if (cyclic) {
+    } else if (wraps) {
         constexpr double kTurn = 2.0 * std::numbers::pi;
         lim = {-std::numbers::pi, std::numbers::pi};
         if (scale.vmin) lim = {*scale.vmin, *scale.vmin + kTurn};
@@ -164,7 +165,7 @@ double ColorMapper::position(double v) const noexcept {
         t = 0.0;
     } else if (all_equal_) {
         return 0.5;
-    } else if (map_ == Colormap::RomaO) {
+    } else if (cyclic(map_)) {
         t = between(v, {low_, high_}, log);
         t -= std::floor(t);
     } else if (scale_.vmin && v <= low_) {

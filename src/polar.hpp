@@ -39,6 +39,15 @@ public:
     /// Colours of the series.
     [[nodiscard]] const std::vector<Color>& colors() const { return colors_; }
 
+    /// Columns of a legend beside the panel, if not set by the user.
+    int legend_columns{1};
+    /// The legend with its columns for the present size.
+    [[nodiscard]] LegendBox legend_box() const;
+    /// Where a legend beside or below the panel stands [mm].
+    [[nodiscard]] Rect outside_legend(const LegendBox& box) const;
+    /// Diameter of the outer circle [mm].
+    [[nodiscard]] double size() const { return 2.0 * radius_; }
+
 private:
     /// A label at the outer circle.
     struct AngleLabel {
@@ -57,7 +66,6 @@ private:
     [[nodiscard]] double covered(const std::vector<Rect>& boxes) const;
     [[nodiscard]] std::vector<Point> number_ways() const;
     [[nodiscard]] Point number_way() const;
-    [[nodiscard]] LegendBox legend_box() const;
     void ring_ticks(int intervals);
     void angle_ticks();
     void draw_numbers();

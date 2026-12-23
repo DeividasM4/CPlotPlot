@@ -355,9 +355,13 @@ LegendBox PolarLayout::legend_box() const {
         drawing_.from_series(plot_.series, colors_, o.marker_scale, entries);
     }
     const bool below = o.loc == Loc::Best || o.loc == Loc::OutsideBelow;
-    int n = o.columns > 0 ? o.columns
-            : below       ? static_cast<int>(entries.size())
-                          : 1;
+    if (o.columns <= 0 && !below) {
+        return o.loc == Loc::OutsideRight
+                   ? drawing_.legend_box(std::move(entries), legend_columns,
+                                         o.title)
+                   : drawing_.inside_legend(entries, size(), size(), o.title);
+    }
+    int n = o.columns > 0 ? o.columns : static_cast<int>(entries.size());
     // As many columns as fit below the panel with its labels.
     const double room =
         std::max(cell_.width, 2.0 * radius_ + margins_.left + margins_.right);
@@ -365,6 +369,16 @@ LegendBox PolarLayout::legend_box() const {
         LegendBox box = drawing_.legend_box(entries, n, o.title);
         if (o.columns > 0 || n <= 1 || box.width <= room) return box;
     }
+}
+
+Rect PolarLayout::outside_legend(const LegendBox& box) const {
+    if (plot_.legend->loc == Loc::OutsideRight) {
+        return {centre_.x + radius_ + legend_gap_,
+                centre_.y + radius_ - box.height, box.width, box.height};
+    }
+    return {centre_.x - 0.5 * box.width,
+            centre_.y - radius_ - legend_gap_ - box.height, box.width,
+            box.height};
 }
 
 Margins PolarLayout::measure() {
@@ -390,6 +404,9 @@ Margins PolarLayout::measure() {
             if (plot_.legend->loc == Loc::OutsideRight) {
                 legend_gap_ = m.right + theme_.panel_gap_pt * kMmPerPt;
                 m.right = legend_gap_ + box.width;
+                // It hangs down from the top of the circle.
+                m.bottom = std::max(
+                    m.bottom, box.height - radius_ - 0.5 * cell_.height);
             } else if (plot_.legend->loc == Loc::Best ||
                        plot_.legend->loc == Loc::OutsideBelow) {
                 legend_gap_ = m.bottom + 0.5 * box.em;
@@ -511,9 +528,9 @@ void PolarLayout::draw_series(const Series& s, Color color) {
     }
     if (s.marker == Marker::None) return;
     MarkerItem m;
-    m.shape = marker_shape(
+    m.shape = drawing_.marker(
         s.marker, s.marker_size_pt.value_or(theme_.marker_size_pt) * kMmPerPt,
-        color, line_pt * kMmPerPt);
+        color, line_pt * kMmPerPt, s.hollow);
     m.tag = "points";
     for (std::size_t i = 0; i < s.x.size(); ++i) {
         if (!std::isfinite(s.x[i]) || !std::isfinite(s.y[i])) continue;

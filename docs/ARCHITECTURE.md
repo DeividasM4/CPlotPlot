@@ -34,6 +34,8 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
 | `src/bars.*`, `src/polar.*` | Where bars stand; the layout of round panels (private) |
 | `src/space.*`, `src/surface.*` | The layout of 3D panels; the view, cutting and drawing order of surfaces (private) |
 | `src/colorbar.*`, `src/limits.hpp` | Colour bars and automatic limits, shared by flat and 3D panels (private) |
+| `src/mesh.*` | Images with uneven or slanted cells: edges, and the pixels they are stored as (private) |
+| `src/wrap.*` | Breaking titles and notes into lines (private) |
 | `src/drawing.hpp` | What all layouts share: text sizes, markers, legends (private) |
 | `sheet.hpp` | The display list: paths, images, one-line texts and repeated markers, with colour, opacity, dashes and clipping |
 | `font.hpp` | TrueType metrics reader, the built-in DejaVu Sans, UTF-8 checks |
@@ -76,9 +78,18 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
 - An image keeps its own pixels in every format; only the part inside the
   limits is stored. Few large pixels are repeated so that viewers which
   smooth images still show sharp edges.
+- Uneven and slanted cells become one image, too. Edges on a common raster
+  of at most 2048 steps are exact. Else a pixel is 0.04 mm wide, or 1/4096
+  of a side longer than 164 mm; one on an edge mixes the colours by area. A
+  pixel of a slanted grid takes the cell at its middle, so slanted cells
+  smaller than a pixel can be missed.
+- Drawing order in a flat panel: images, bands, grid, bars, then lines,
+  points and reference lines in the order of the calls, frame, legend.
 - Text is one line. A title or label longer than its panel is not wrapped.
+  Only the title and the note of the whole figure are.
+- The page is as high as asked for, plus the note.
 
 ## Use from Akymon
-Akymon keeps ImPlot in its windows. After Akymon 1.0 its graph export can
-build a CPlotPlot figure instead of starting Python. Optics plots live in
+Akymon keeps ImPlot in its windows. Its graph export
+builds CPlotPlot figures instead of starting Python. Optics plots live in
 the add-on `cplotplot_optics` or in Akymon, never in the core.

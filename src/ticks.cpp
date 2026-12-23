@@ -177,10 +177,12 @@ Outward outward(double low, double high, int intervals) {
     return {decimal(a * m, e), decimal(b * m, e), static_cast<int>(b - a)};
 }
 
-Ticks linear_ticks(double low, double high, int intervals) {
+namespace {
+
+/// The multiples of a step inside a range.
+Ticks multiples(double low, double high, Step s) {
     Ticks out;
-    const auto [m, e] = nice_step(low, high, intervals);
-    if (m == 0) return ticks_at(std::array{0.0});
+    const auto [m, e] = s;
     const double step = decimal(m, e);
     // A limit that is a multiple of the step but for rounding counts.
     const double slack = 1e-9 * high - 1e-9 * low;
@@ -195,6 +197,30 @@ Ticks linear_ticks(double low, double high, int intervals) {
     }
     write_labels(k, e, out);
     return out;
+}
+
+}  // namespace
+
+Ticks linear_ticks(double low, double high, int intervals) {
+    const Step s = nice_step(low, high, intervals);
+    return s.m == 0 ? ticks_at(std::array{0.0}) : multiples(low, high, s);
+}
+
+std::optional<Ticks> wide_ticks(
+    double low, double high, const std::function<bool(const Ticks&)>& fits) {
+    const double range = high - low;
+    if (!std::isfinite(range) || !(range > 0.0)) return std::nullopt;
+    const int top = static_cast<int>(std::floor(std::log10(range)));
+    // Steps in tenths of the power, so that 2.5 is a whole number.
+    for (const std::int64_t m : {10, 20, 50, 25, 40, 30, 60, 80, 15}) {
+        for (int e = top; e >= top - 1; --e) {
+            const double step = decimal(m, e - 1);
+            if (!(step > 0.0) || step > range * (1.0 + 1e-9)) continue;
+            Ticks t = multiples(low, high, {m, e - 1});
+            if (t.at.size() >= 2 && fits(t)) return t;
+        }
+    }
+    return std::nullopt;
 }
 
 Ticks log_ticks(double low, double high, int intervals) {

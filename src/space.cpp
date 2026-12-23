@@ -601,7 +601,7 @@ void SpaceLayout::draw_surfaces() {
         m.rows = rows.size();
         m.columns = columns.size();
         m.grid = s.grid;
-        if (s.options.cmap.value_or(theme_.colormap) == Colormap::RomaO &&
+        if (cyclic(s.options.cmap.value_or(theme_.colormap)) &&
             s.options.scale.scaling != Scaling::Log) {
             m.turn = mappers_[n].upper() - mappers_[n].lower();
         }

@@ -41,6 +41,16 @@ std::vector<Color> published(const std::string& name) {
     double g = 0;
     double b = 0;
     while (in >> r >> g >> b) out.push_back({byte(r), byte(g), byte(b)});
+    if (name == "twilight") {
+        // 510 colours: the one at the middle of each of our 256 steps.
+        REQUIRE(out.size() == 510);
+        std::vector<Color> some;
+        for (std::size_t i = 0; i < 256; ++i) {
+            const double t = (static_cast<double>(i) + 0.5) / 256.0;
+            some.push_back(out[static_cast<std::size_t>(510.0 * t)]);
+        }
+        return some;
+    }
     REQUIRE(out.size() == 256);
     return out;
 }
@@ -72,9 +82,10 @@ void check_invalid(Colormap map, const ColorScale& scale) {
 }  // namespace
 
 TEST_CASE("every table equals the published one") {
-    const std::array<std::pair<const char*, Colormap>, 4> maps{{
+    const std::array<std::pair<const char*, Colormap>, 5> maps{{
         {"viridis", Colormap::Viridis}, {"turbo", Colormap::Turbo},
-        {"balance", Colormap::Balance}, {"romaO", Colormap::RomaO}}};
+        {"balance", Colormap::Balance}, {"romaO", Colormap::RomaO},
+        {"twilight", Colormap::Twilight}}};
     for (const auto& [name, map] : maps) {
         CAPTURE(name);
         const std::vector<Color> want = published(name);
@@ -164,6 +175,32 @@ TEST_CASE("romaO: one turn, and values outside it wrap") {
     check("romaO", Colormap::RomaO, {kPi}, {.vmax = 2 * kPi}, {128});
 }
 
+TEST_CASE("twilight: as romaO, one turn that closes") {
+    check("twilight", Colormap::Twilight,
+          {-kPi, -kPi / 2, 0, kPi / 2, kPi}, {}, {0, 64, 128, 192, 0});
+    check("twilight", Colormap::Twilight,
+          {0.2 * kPi, 2.2 * kPi, -1.8 * kPi, kNan}, {}, {153, 153, 153, -1});
+    check("twilight", Colormap::Twilight, {0.25, 1.25, -0.75, 7.5},
+          {.vmin = 0.0, .vmax = 1.0}, {64, 64, 64, 128});
+    const auto t = published("twilight");
+    CHECK((sample(Colormap::Twilight, 1.25) == t[64]));
+    CHECK((sample(Colormap::Twilight, 1.0) == t[0]));
+    // First published colour: 0.8858, 0.8500, 0.8880 of 255.
+    CHECK((sample(Colormap::Twilight, 0.0) == Color{226, 217, 226}));
+    // The step from the last colour to the first is like any other, and the
+    // middle is far darker than the ends.
+    for (const Colormap m : {Colormap::Twilight, Colormap::RomaO}) {
+        const Color a = sample(m, 0.999), b = sample(m, 0.0);
+        CHECK(std::abs(a.r - b.r) <= 3);
+        CHECK(std::abs(a.g - b.g) <= 3);
+        CHECK(std::abs(a.b - b.b) <= 3);
+    }
+    CHECK(sample(Colormap::Twilight, 0.5).g < 40);
+    // Existing maps keep their numbers.
+    CHECK(static_cast<int>(Colormap::RomaO) == 3);
+    CHECK(static_cast<int>(Colormap::Twilight) == 4);
+}
+
 TEST_CASE("log") {
     // 1 to 10^4: a decade is a quarter of the map. Values are moved off the
     // edges between entries, where the last digit of log10 would decide.
@@ -211,7 +248,7 @@ TEST_CASE("extreme limits do not overflow") {
 
 TEST_CASE("scales that cannot be used") {
     for (const Colormap m : {Colormap::Viridis, Colormap::Balance,
-                             Colormap::RomaO}) {
+                             Colormap::RomaO, Colormap::Twilight}) {
         check_invalid(m, {.vmin = 2.0, .vmax = 1.0});
         check_invalid(m, {.vmin = 1.0, .vmax = 1.0});
         check_invalid(m, {.vmin = kNan});
