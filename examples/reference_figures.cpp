@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <string>
@@ -291,6 +292,52 @@ Figure beam_profile(const Theme& theme, Colormap map, double gamma) {
     return fig;
 }
 
+/// A resonance measured at frequencies on a log scale: an image with cells
+/// of different widths, its peaks with a band around the usual ones, and a
+/// title and a note for the whole figure.
+Figure annotated(const Theme& theme) {
+    std::vector<double> frequency, power, values, peak;
+    for (int i = 0; i <= 80; ++i) {
+        frequency.push_back(std::pow(10.0, 1.0 + i / 40.0));
+    }
+    for (const double p : {0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0}) {
+        power.push_back(p);
+        const double centre = 90.0 + 11.0 * p;
+        for (const double f : frequency) {
+            const double d = 6.0 * std::log(f / centre);
+            values.push_back(p / (1.0 + d * d));
+        }
+        peak.push_back(centre);
+    }
+    Figure fig({.width_mm = 160, .height_mm = 75, .theme = theme});
+    Axes& image = fig.subplot(1, 2, 0);
+    image.pcolormesh(frequency, power, values);
+    image.set_xscale(Scale::Log);
+    image.colorbar({.label = "Response"});
+    image.set_xlabel("Frequency (Hz)");
+    image.set_ylabel("Power (W)");
+    image.set_title("Response");
+    Axes& peaks = fig.subplot(1, 2, 1);
+    peaks.axhspan(100, 150, {.label = "Usual range",
+                             .color = theme.cycle[2]});
+    peaks.axvspan(8, std::numeric_limits<double>::infinity(),
+                  {.label = "Above the rated power",
+                   .color = theme.cycle[4]});
+    peaks.plot(power, peak, {.label = "Measured", .marker = Marker::Circle,
+                             .marker_size_pt = 6, .hollow = true});
+    peaks.scatter(std::vector{5.0}, std::vector{145.0},
+                  {.label = "Data sheet", .marker = Marker::Star,
+                   .marker_size_pt = 9});
+    peaks.set_xlabel("Power (W)");
+    peaks.set_ylabel("Peak (Hz)");
+    peaks.set_title("Peak");
+    peaks.legend({.loc = Loc::OutsideBelow, .columns = 2});
+    fig.suptitle("Resonance over power");
+    fig.note("The powers were not chosen at equal distances; each row of the "
+             "image reaches halfway to the next one. Made-up data.");
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -306,7 +353,8 @@ int main(int argc, char** argv) {
             {"surface", surface(theme)},
             {"beam_profile_turbo", beam_profile(theme, Colormap::Turbo, 0.6)},
             {"beam_profile_viridis",
-             beam_profile(theme, Colormap::Viridis, 0.5)}};
+             beam_profile(theme, Colormap::Viridis, 0.5)},
+            {"annotated", annotated(theme)}};
         for (const auto& [name, fig] : figures) {
             for (const char* ending : {".svg", ".pdf", ".png"}) {
                 const auto saved = fig.save(out / (name + suffix + ending));

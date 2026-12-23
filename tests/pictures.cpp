@@ -791,6 +791,279 @@ Figure hard_surfaces() {
     return fig;
 }
 
+/// Title and note of the whole figure around panels with their own titles,
+/// shared axes, equal scaling and the legend below.
+Figure titles(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 85, .theme = theme});
+    AxesGrid g = fig.subplots(1, 3, {.share_y = true});
+    const auto t = line_values(200);
+    for (std::size_t k = 0; k < g.size(); ++k) {
+        std::vector<double> a, b;
+        for (const double v : t) {
+            const double turn = 3.14159265 * v;
+            a.push_back((1.0 - 0.2 * static_cast<double>(k)) * std::cos(turn));
+            b.push_back((0.6 + 0.2 * static_cast<double>(k)) * std::sin(turn));
+        }
+        g[k].plot(a, b, {.label = "Path"});
+        g[k].scatter(std::vector{0.0}, std::vector{0.0},
+                     {.label = "Centre", .marker = Marker::Cross});
+        g[k].set_xlim(-1.1, 1.1);
+        g[k].set_aspect(Aspect::Equal);
+        g[k].set_title("Case " + std::to_string(k + 1));
+        g[k].set_xlabel("x (mm)");
+    }
+    g[0].set_ylabel("y (mm)");
+    fig.legend();
+    fig.suptitle("Three paths around one centre");
+    fig.note("Every path is drawn with 200 points. The panels share their y "
+             "axis, both axes have the same scale, and this note is broken "
+             "into lines at the width of the page.\n"
+             "A second paragraph starts on a line of its own.");
+    return fig;
+}
+
+/// The same around a round and a 3D panel.
+Figure titles_round(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 80, .theme = theme});
+    PolarAxes& polar = fig.polar(1, 2, 0);
+    lobes(polar);
+    polar.set_title("Round panel");
+    Axes3D& ax = fig.axes3d(1, 2, 1);
+    const auto x = line_values(41);
+    ax.plot_surface(x, x, grid_values(41, 41, [](double a, double b) {
+        return a * a - b * b;
+    }));
+    ax.set_title("3D panel");
+    ax.colorbar({.label = "Height"});
+    fig.suptitle("One title above panels of any kind, long enough to be "
+                 "broken into two lines at the width of the page");
+    fig.note("A note below them.");
+    return fig;
+}
+
+/// Bands with two ends and with an open one, on linear and log axes and
+/// over an image.
+Figure bands(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 110, .theme = theme});
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<double> x, y;
+    for (const double t : line_values(200)) {
+        x.push_back(5.0 + 5.0 * t);
+        y.push_back(std::exp(-0.5 * (t * 3.0) * (t * 3.0)));
+    }
+    Axes& a = fig.subplot(2, 2, 0);
+    a.plot(x, y, {.label = "Signal"});
+    a.axvspan(4, 6, {.label = "Window"});
+    a.axvspan(8, inf, {.label = "Not allowed", .color = theme.cycle[4]});
+    a.axvline(8, {.color = theme.cycle[4], .dash = Dash::dashed()});
+    a.axhspan(-inf, 0.1, {.label = "Noise", .color = theme.cycle[2]});
+    a.legend();
+    a.set_title("Two ends and open ends");
+
+    Axes& b = fig.subplot(2, 2, 1);
+    std::vector<double> f, gain;
+    for (const double t : line_values(100)) {
+        f.push_back(std::pow(10.0, 2.0 + 2.0 * t));
+        gain.push_back(1.0 / std::hypot(1.0, f.back() / 100.0));
+    }
+    b.plot(f, gain);
+    b.set_xscale(Scale::Log);
+    b.set_yscale(Scale::Log);
+    b.axvspan(10, 100, {.color = theme.cycle[1]});
+    b.axhspan(0, 0.01);
+    b.set_title("Log axes; the grey one starts at 0");
+
+    Axes& c = fig.subplot(2, 2, 2);
+    c.imshow(grid_values(40, 80, [](double u, double v) {
+        return beam(u, v);
+    }), 40, 80);
+    c.axvspan(20, 35, {.color = Color{255, 255, 255}, .opacity = 0.35});
+    c.axhspan(15, 25, {.color = theme.cycle[1], .opacity = 0.5});
+    c.set_title("Above an image");
+
+    Axes& d = fig.subplot(2, 2, 3);
+    d.bar({"A", "B", "C", "D"}, std::vector<double>{3, 5, 4, 7},
+          {.label = "Count"});
+    d.axhspan(4.5, 6.5, {.label = "Target", .color = theme.cycle[2],
+                         .opacity = 0.3});
+    d.legend({.loc = Loc::UpperLeft});
+    d.set_title("Below bars");
+    return fig;
+}
+
+/// Every marker filled and hollow, at three sizes and in legends.
+Figure hollow_markers(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 90, .theme = theme});
+    fig.gridspec(1, 2, {.width_ratios = {1.3, 1}});
+    Axes& a = fig.subplot({.column = 0});
+    const std::vector<Marker> all{Marker::Circle,  Marker::Square,
+                                  Marker::Triangle, Marker::Diamond,
+                                  Marker::Star,    Marker::Plus,
+                                  Marker::Cross};
+    std::vector<double> rows;
+    for (std::size_t k = 0; k < all.size(); ++k) {
+        const double y = 6.0 - static_cast<double>(k);
+        rows.push_back(y);
+        double x = 0.0;
+        for (const double size : {4.5, 8.0, 16.0}) {
+            for (const bool hollow : {false, true}) {
+                a.scatter(std::vector{x}, std::vector{y},
+                          {.color = theme.cycle[k % 6], .marker = all[k],
+                           .marker_size_pt = size, .hollow = hollow});
+                x += 1.0;
+            }
+        }
+    }
+    a.set_xlim(-0.6, 5.6);
+    a.set_ylim(-0.7, 6.7);
+    a.set_xticks({0, 1, 2, 3, 4, 5}, {"4.5 pt", "hollow", "8 pt", "hollow",
+                                      "16 pt", "hollow"});
+    a.set_yticks(rows, {"Circle", "Square", "Triangle", "Diamond", "Star",
+                        "Plus", "Cross"});
+    a.set_title("Filled and hollow");
+
+    Axes& b = fig.subplot({.column = 1});
+    std::vector<double> x, y, z;
+    for (int i = 0; i < 9; ++i) {
+        x.push_back(i);
+        y.push_back(std::sqrt(static_cast<double>(i)));
+        z.push_back(0.5 * std::sqrt(static_cast<double>(i)) + 1.5);
+    }
+    b.plot(x, y, {.label = "Line, hollow", .marker = Marker::Circle,
+                  .marker_size_pt = 6, .hollow = true});
+    b.plot(x, z, {.label = "Line, star", .marker = Marker::Star,
+                  .marker_size_pt = 7});
+    b.scatter(x, std::vector<double>(9, 0.5),
+              {.label = "Points, half opaque", .marker = Marker::Diamond,
+               .marker_size_pt = 8, .opacity = 0.5, .hollow = true});
+    b.legend({.loc = Loc::OutsideBelow, .columns = 1});
+    b.set_title("In plots and legends");
+    fig.legend({.entries = {{.label = "By hand", .marker = Marker::Star,
+                             .marker_size_pt = 8, .line = false},
+                            {.label = "By hand, hollow",
+                             .marker = Marker::Star, .marker_size_pt = 8,
+                             .line = false, .hollow = true},
+                            {.label = "Square", .color = theme.cycle[4],
+                             .marker = Marker::Square, .line = false,
+                             .hollow = true}}});
+    return fig;
+}
+
+/// Uneven, logarithmic, slanted and curved cells.
+Figure meshes(const Theme& theme) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    Figure fig({.width_mm = 170, .height_mm = 130, .theme = theme});
+    Axes& a = fig.subplot(2, 2, 0);
+    a.pcolormesh(std::vector<double>{0, 1, 3, 6, 10, 15},
+                 std::vector<double>{0, 0.5, 2, 3.7, 5},
+                 std::vector<double>{0, 1, 2, 3, 4,  //
+                                     5, nan, 7, 8, 9,  //
+                                     10, 11, 12, nan, 14,  //
+                                     15, 16, 17, 18, 19});
+    a.colorbar({.label = "Value"});
+    a.set_title("Edges given, two values missing");
+
+    Axes& b = fig.subplot(2, 2, 1);
+    std::vector<double> f, r, v;
+    for (int i = 0; i < 60; ++i) f.push_back(std::pow(10.0, i / 20.0));
+    for (int j = 0; j < 40; ++j) r.push_back(0.01 * (j + 1) * (j + 1));
+    for (const double q : r) {
+        for (const double p : f) {
+            v.push_back(std::sin(3.0 * std::log10(p)) / (1.0 + q));
+        }
+    }
+    b.pcolormesh(f, r, v, {.cmap = Colormap::Balance});
+    b.set_xscale(Scale::Log);
+    b.set_yscale(Scale::Log);
+    b.colorbar();
+    b.set_title("Centres on log axes");
+
+    Axes& c = fig.subplot(2, 2, 2);
+    std::vector<double> x, y, z;
+    for (int j = -20; j <= 20; ++j) {
+        for (int i = -20; i <= 20; ++i) {
+            x.push_back(i + 0.5 * j);
+            y.push_back(0.8 * j - 0.15 * i);
+            const double q = std::hypot(x.back(), y.back());
+            z.push_back(std::cos(0.6 * q) / (1.0 + 0.1 * q));
+        }
+    }
+    c.pcolormesh(x, y, z, 41, 41);
+    c.set_aspect(Aspect::Equal);
+    c.colorbar();
+    c.set_title("Slanted grid");
+
+    Axes& d = fig.subplot(2, 2, 3);
+    x.clear();
+    y.clear();
+    z.clear();
+    for (int j = 0; j < 12; ++j) {
+        for (int i = 0; i < 30; ++i) {
+            const double turn = 3.14159265 * (i + 0.5) / 30.0;
+            const double radius = 1.0 + 0.1 * j;
+            x.push_back(radius * std::cos(turn));
+            y.push_back(radius * std::sin(turn));
+            z.push_back(i % 7 == 3 && j % 4 == 2 ? nan : std::sin(5 * turn) *
+                                                             radius);
+        }
+    }
+    d.pcolormesh(x, y, z, 12, 30, {.cmap = Colormap::Turbo});
+    d.set_aspect(Aspect::Equal);
+    d.set_title("Curved grid with holes");
+    return fig;
+}
+
+/// The largest usual sizes: 257 x 257 slanted and 200 x 200 uneven cells.
+Figure large_meshes(const Theme& theme) {
+    Figure fig({.width_mm = 170, .height_mm = 80, .theme = theme});
+    std::vector<double> x, y, z;
+    for (int j = -128; j <= 128; ++j) {
+        for (int i = -128; i <= 128; ++i) {
+            x.push_back(0.1 * i + 0.03 * j);
+            y.push_back(0.09 * j);
+            z.push_back(beam(0.03 * x.back(), 0.05 * y.back()));
+        }
+    }
+    Axes& a = fig.subplot(1, 2, 0);
+    a.pcolormesh(x, y, z, 257, 257);
+    a.set_aspect(Aspect::Equal);
+    a.set_title("257 x 257, slanted");
+    std::vector<double> u, v;
+    for (int i = 0; i < 200; ++i) {
+        u.push_back(std::sinh(0.02 * (i - 99.5)));
+    }
+    for (const double q : u) {
+        for (const double p : u) v.push_back(std::sin(4 * p) * std::cos(3 * q));
+    }
+    Axes& b = fig.subplot(1, 2, 1);
+    b.pcolormesh(u, u, v);
+    b.set_title("200 x 200, uneven");
+    return fig;
+}
+
+/// Long texts under many bars, as names and as own ticks.
+Figure many_names(const Theme& theme) {
+    Figure fig({.width_mm = 170, .height_mm = 170, .theme = theme});
+    int panel = 0;
+    for (const int n : {30, 60}) {
+        std::vector<std::string> names;
+        std::vector<double> at, values;
+        for (int i = 0; i < n; ++i) {
+            names.push_back("Element " + std::to_string(i + 1));
+            at.push_back(i);
+            values.push_back(1.0 + std::sin(0.4 * i));
+        }
+        Axes& a = fig.subplot(4, 1, panel++);
+        a.bar(names, values);
+        a.set_title(std::to_string(n) + " names");
+        Axes& b = fig.subplot(4, 1, panel++);
+        b.bar(at, values);
+        b.set_xticks(at, names);
+        b.set_title(std::to_string(n) + " own ticks");
+    }
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -843,7 +1116,14 @@ int main(int argc, char** argv) {
                   {"bar_kinds", bar_kinds},
                   {"histograms", histograms},
                   {"polar_kinds", polar_kinds},
-                  {"surface_kinds", surface_kinds}}) {
+                  {"surface_kinds", surface_kinds},
+                  {"titles", titles},
+                  {"titles_round", titles_round},
+                  {"bands", bands},
+                  {"hollow_markers", hollow_markers},
+                  {"meshes", meshes},
+                  {"large_meshes", large_meshes},
+                  {"many_names", many_names}}) {
                 const auto saved = draw(theme).save(out / (name + end +
                                                            ending));
                 if (saved) continue;
