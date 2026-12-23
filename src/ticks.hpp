@@ -3,6 +3,8 @@
 /// Where the ticks of an axis go and what is written at them. Not
 /// installed.
 
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -32,6 +34,16 @@ struct Ticks {
 /// @param intervals Largest number of steps that would fill the range.
 /// @return The ticks inside the limits.
 [[nodiscard]] Ticks linear_ticks(double low, double high, int intervals);
+
+/// Ticks for an axis where the steps of linear_ticks() leave fewer than two:
+/// the roundest step, also 3, 4, 6, 8 or 1.5 times a power of ten, that
+/// gives at least two ticks which fit.
+/// @param low  Lower limit (finite).
+/// @param high Upper limit, > low.
+/// @param fits Whether ticks have enough room.
+/// @return The ticks, or none when no two fit.
+[[nodiscard]] std::optional<Ticks> wide_ticks(
+    double low, double high, const std::function<bool(const Ticks&)>& fits);
 
 /// A range widened to multiples of a step between ticks.
 struct Outward {

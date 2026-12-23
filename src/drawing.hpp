@@ -263,6 +263,20 @@ public:
         return b;
     }
 
+    /// The size of a legend inside a panel: as few columns as it needs not
+    /// to be higher than the panel. When nothing fits, one column.
+    LegendBox inside_legend(const std::vector<Entry>& entries, double width,
+                            double height, const std::string& title) const {
+        const LegendBox one = legend_box(entries, 1, title);
+        for (int n = 2; one.height > height &&
+                        n <= static_cast<int>(entries.size()); ++n) {
+            LegendBox box = legend_box(entries, n, title);
+            if (box.width > width) break;
+            if (box.height <= height) return box;
+        }
+        return one;
+    }
+
     /// Draw a legend with its top-left corner at @p at.
     void draw_legend(const LegendBox& b, Point at) {
         text({at.x + 0.5 * b.em, at.y - b.em}, theme_.legend_size_pt,

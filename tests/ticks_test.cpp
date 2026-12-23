@@ -93,6 +93,27 @@ TEST_CASE("ticks: log axes") {
     CHECK(t.at == Values{3, 3.2, 3.4, 3.6, 3.8, 4});
 }
 
+TEST_CASE("ticks: wide steps where the usual ones leave fewer than two") {
+    auto at_most = [](std::size_t n) {
+        return [n](const Ticks& t) { return t.at.size() <= n; };
+    };
+    // 1 and 2 give 9 and 5 ticks, 5 only the zero, 2.5 and 4 three.
+    auto t = wide_ticks(-0.047, 0.047, at_most(4));
+    REQUIRE(t.has_value());
+    CHECK(t->at == Values{-0.025, 0, 0.025});
+    t = wide_ticks(-0.047, 0.047, [](const Ticks& all) {
+        return all.at.size() < 5 && all.at.back() > 0.03;
+    });
+    REQUIRE(t.has_value());
+    CHECK(t->at == Values{-0.04, 0, 0.04});
+    CHECK(t->labels == Labels{"−0.04", "0.00", "0.04"});
+    // 1.2 and 1.6 are the only multiples of 0.4; of 0.5 there is one.
+    t = wide_ticks(1.12, 1.88, at_most(2));
+    REQUIRE(t.has_value());
+    CHECK(t->at == Values{1.2, 1.6});
+    CHECK_FALSE(wide_ticks(-1, 1, at_most(1)).has_value());
+}
+
 TEST_CASE("ticks: set by hand") {
     Ticks t = ticks_at(Values{-5, 0, 5});
     CHECK(t.labels == Labels{"−5", "0", "5"});

@@ -170,7 +170,9 @@ struct LegendEntry {
 
 /// Where a legend goes inside the axes.
 enum class Loc : std::uint8_t {
-    Best,  ///< The place where it covers least data.
+    /// A place that covers no data, at the sides if there is one; else the
+    /// one of nine places that hides least, above all no peak of a line.
+    Best,
     UpperRight, UpperLeft, LowerLeft, LowerRight, CenterRight, CenterLeft,
     UpperCenter, LowerCenter, Center,
     OutsideRight,  ///< Beside the axes, which get narrower for it.
@@ -180,8 +182,9 @@ enum class Loc : std::uint8_t {
 /// Options of Axes::legend().
 struct LegendOptions {
     Loc loc{Loc::Best};  ///< Place inside the axes.
-    /// Number of columns, filled top to bottom. 0: one, or below the axes
-    /// as many as fit.
+    /// Number of columns, filled top to bottom. 0: below the axes as many as
+    /// fit; else one, and more when the legend would be too high. A legend
+    /// that fits in no way is an error (`figure.invalid`), never cut.
     int columns{0};
     double marker_scale{1.0};  ///< Marker size relative to the plot.
     /// Entries written by hand; empty: every series with a label.
