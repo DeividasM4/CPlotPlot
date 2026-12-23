@@ -394,6 +394,13 @@ TEST_CASE("surface: large data are thinned, limits come from all of them") {
     CHECK(detail::thinned(121, 120).size() == 121);
     CHECK(detail::thinned(122, 120).size() == 62);
     CHECK(detail::thinned(9, 1) == V{0, 8});
+    CHECK(detail::thinned(1000, kAllCells).size() == 1000);
+    // 150 x 130 values have 149 x 129 cells.
+    const Values wide = line(0, 1, 150), high = line(0, 1, 130);
+    Figure all;
+    all.axes3d(1, 1, 0).plot_surface(wide, high, saddle(wide, high),
+                                     {.max_cells = kAllCells});
+    CHECK(paths(sheet(all), "cell").size() == 149 * 129);
     Values z = saddle(kX, kX);
     z[1] = 100.0;  // between the rows that are drawn
     Figure f;

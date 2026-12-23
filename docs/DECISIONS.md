@@ -45,6 +45,7 @@
 | D-39 | 2026-12-22 | Default view 30° up and -60° round with weak perspective, box 1 : 1 : 0.55; orthographic on request | The view of the reference figure, familiar from matplotlib |
 | D-40 | 2026-12-22 | At most 120 x 120 cells per surface, by taking every k-th row and column; `max_cells` changes it. Limits come from all data | Keeps an SVG near 2 MB. A spike between the rows taken can be missed |
 | D-41 | 2026-12-22 | Every cell has a 0.15 mm outline in its own colour | Viewers show the background between cells otherwise |
+| D-42 | 2026-12-23 | `max_cells = kAllCells` draws every cell of the data; the default stays at 120 | Asked for by the owner; the file size is then up to the caller |
 
 ## Open (recommendation first)
 

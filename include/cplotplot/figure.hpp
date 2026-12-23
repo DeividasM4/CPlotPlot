@@ -421,6 +421,10 @@ struct View {
     Projection projection{Projection::Perspective};  ///< With depth or not.
 };
 
+/// For SurfaceOptions::max_cells: draw every cell of the data, however many.
+/// Vector files grow with it, by roughly 130 bytes per cell in SVG.
+inline constexpr int kAllCells = 2147483647;
+
 /// Options of Axes3D::plot_surface().
 struct SurfaceOptions {
     std::optional<Colormap> cmap{};  ///< Default: the theme's.
@@ -433,7 +437,7 @@ struct SurfaceOptions {
     double line_width_pt{0.4};  ///< Width of these lines.
     /// Most cells drawn in each direction. Larger data are thinned: every
     /// second, third or further row and column is used. Limits of axes and
-    /// colours come from all data.
+    /// colours come from all data. kAllCells turns this off.
     int max_cells{120};
 };
 
