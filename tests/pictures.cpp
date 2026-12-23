@@ -510,6 +510,45 @@ Figure histograms(const Theme& theme) {
     return fig;
 }
 
+/// Texts of reference lines close to each other: few, many, at the edges
+/// and at the same place; upright and lying ones.
+Figure close_marks(const Theme& theme) {
+    Figure fig({.width_mm = 200, .height_mm = 150, .theme = theme});
+    std::vector<double> x, y;
+    for (int i = 0; i <= 200; ++i) {
+        x.push_back(0.5 * i);
+        y.push_back(1.0 + 2.0 * std::exp(-0.002 * x.back() * x.back()));
+    }
+    Axes& few = fig.subplot(2, 2, 0);
+    few.set_title("Few");
+    few.axvline(0, {.text = "Start"});
+    few.axvline(4, {.text = "A"});
+    few.axvline(100, {.text = "B"});
+    few.axvline(100, {.text = "End"});
+    few.plot(x, y);
+    Axes& many = fig.subplot(2, 2, 1);
+    many.set_title("Many");
+    for (int i = 0; i < 14; ++i) {
+        many.axvline(20 + 4 * i, {.line_width_pt = 0.5,
+                                  .text = std::to_string(i + 1)});
+    }
+    many.plot(x, y);
+    Axes& more = fig.subplot(2, 2, 2);
+    more.set_title("Too many: some texts are left out");
+    for (int i = 0; i < 24; ++i) {
+        more.axvline(40 + i, {.line_width_pt = 0.5,
+                              .text = "M" + std::to_string(i + 1)});
+    }
+    more.plot(x, y);
+    Axes& lying = fig.subplot(2, 2, 3);
+    lying.set_title("From left to right");
+    lying.plot(x, y);
+    for (const double v : {1.0, 1.5, 1.55, 1.6, 3.0}) {
+        lying.axhline(v, {.text = "Limit " + std::to_string(v).substr(0, 4)});
+    }
+    return fig;
+}
+
 /// Bars and histograms that are easy to get wrong.
 Figure hard_bars() {
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -1252,7 +1291,8 @@ int main(int argc, char** argv) {
                   {"title_above_equal", title_above_equal},
                   {"legend_places", legend_places},
                   {"grid_with_gap", grid_with_gap},
-                  {"cyclic_maps", cyclic_maps}}) {
+                  {"cyclic_maps", cyclic_maps},
+                  {"close_marks", close_marks}}) {
                 const auto saved = draw(theme).save(out / (name + end +
                                                            ending));
                 if (saved) continue;

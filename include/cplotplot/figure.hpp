@@ -145,7 +145,12 @@ struct LineOptions {
     std::optional<double> line_width_pt{};  ///< Default: the theme's.
     Dash dash{};                            ///< Solid by default.
     double opacity{1.0};                    ///< 0 to 1.
-    std::string text{};  ///< Written beside the line, inside the axes.
+    /// Written beside the upper or right end of the line, inside the axes.
+    /// Texts of lines close to each other go to the other side of their
+    /// line or up to two rows down (axhline(): to the left), clear of data
+    /// if they can. One that finds no place is left out; the first calls
+    /// choose first.
+    std::string text{};
 };
 
 /// Options of Axes::axvspan() and axhspan().

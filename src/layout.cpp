@@ -40,6 +40,8 @@ constexpr double kMinPanel = 2.0;
 constexpr double kMinBesideLegend = 10.0;
 /// From one line of a title or note to the next, relative to its size.
 constexpr double kLineStep = 1.35;
+/// Rows at the top of a panel for the texts of upright reference lines.
+constexpr int kTextRows = 3;
 
 Unexpected<Error> invalid(std::string message) {
     return unexpected(Error{code::kFigureInvalid, std::move(message)});
@@ -87,6 +89,7 @@ struct Panel {
     std::vector<Color> colors;  ///< One per series, with its opacity.
     detail::BarPlan bars;
     std::vector<Rect> notes;  ///< Texts beside reference lines.
+    std::vector<std::string> note_texts;  ///< As many as notes.
     Axis x, y;
     Margins margins;
     double legend_gap{0.0};   ///< Frame to a legend outside of it [mm].
@@ -679,61 +682,149 @@ public:
         }
     }
 
-    void draw_rule(Panel& p, const std::vector<Series>& series,
-                   std::size_t index) {
-        const Series& s = series[index];
-        const Color color = p.colors[index];
+    void draw_rule(const Panel& p, const Series& s, Color color) {
         const Rect& b = p.box;
         const Stroke stroke = line_stroke(
             s.line_width_pt.value_or(theme_.line_width_pt), color, s.dash);
-        const double em = theme_.label_size_pt * kMmPerPt;
         const double t = s.horizontal ? p.y.place(s.y[0]) : p.x.place(s.x[0]);
         if (!(t >= 0.0 && t <= 1.0)) return;
         const double x = b.x + t * b.width, y = b.y + t * b.height;
-        if (s.horizontal) {
-            emit_line({{b.x, y}, {b.x + b.width, y}}, stroke, b, 0.0);
-        } else {
-            emit_line({{x, b.y + b.height}, {x, b.y}}, stroke, b, 0.0);
-        }
-        if (s.text.empty()) return;
-        // The text stands beside the upper or right end of the line, on
-        // the side with room, clear of the texts before it.
-        const double w = width(s.text, em), cap = capital(em);
-        const double gap = 0.45 * em, row = cap + kDescent * em;
-        Rect r{0.0, 0.0, w, row};
-        if (s.horizontal) {
-            r.x = b.x + b.width - gap - w;
-            r.y = y + 0.5 * stroke.width_mm + 0.6 * gap;
-            if (r.y + row > b.y + b.height) r.y = y - 0.6 * gap - row;
-        } else {
-            r.x = x + gap;
-            r.y = b.y + b.height - gap - row;
-            Rect left = r;
-            left.x = x - gap - w;
-            if (r.x + w > b.x + b.width ||
-                (left.x >= b.x &&
-                 covered(p, series, left) < covered(p, series, r) - 1e-6)) {
-                r = left;
+        // From where to where along the line; it stops at texts on it.
+        const double from = s.horizontal ? b.x : b.y;
+        const double to = from + (s.horizontal ? b.width : b.height);
+        std::vector<std::pair<double, double>> gaps;
+        for (const Rect& note : p.notes) {
+            const Rect n = note_panel(note);
+            if (s.horizontal && y > n.y && y < n.y + n.height) {
+                gaps.emplace_back(n.x, n.x + n.width);
+            } else if (!s.horizontal && x > n.x && x < n.x + n.width) {
+                gaps.emplace_back(n.y, n.y + n.height);
             }
         }
-        for (std::size_t k = 0; k < p.notes.size(); ++k) {
-            const Rect& n = p.notes[k];
-            if (r.x < n.x + n.width && n.x < r.x + w && r.y < n.y + row &&
-                n.y < r.y + row) {
-                if (s.horizontal) {
-                    r.x = n.x - gap - w;
-                } else {
-                    r.y = n.y - 0.3 * em - row;
+        gaps.emplace_back(to, to);
+        std::ranges::sort(gaps);
+        double period = 0.0;
+        for (const double d : stroke.dash_mm) period += d;
+        // Upright lines start at the top, with their dashes.
+        auto part = [&](double low, double high) {
+            const double before = s.horizontal ? low - from : to - high;
+            const double offset =
+                period > 0.0 ? std::fmod(before, period) : 0.0;
+            if (s.horizontal) {
+                emit_line({{low, y}, {high, y}}, stroke, b, offset);
+            } else {
+                emit_line({{x, high}, {x, low}}, stroke, b, offset);
+            }
+        };
+        double at = from;
+        for (const auto& [low, high] : gaps) {
+            if (low > at) part(at, low);
+            at = std::max(at, high);
+        }
+    }
+
+    /// The area behind a text beside a reference line.
+    [[nodiscard]] Rect note_panel(const Rect& note) const {
+        return grown(note, 0.1 * theme_.label_size_pt * kMmPerPt);
+    }
+
+    /// Find the places of the texts of the reference lines and draw what is
+    /// behind them. The first calls choose first; a text without a free
+    /// place is left out.
+    void place_rule_texts(Panel& p, const std::vector<Series>& series) {
+        for (const Series& s : series) {
+            if (s.kind != SeriesKind::Rule || s.text.empty()) continue;
+            const std::optional<Rect> r = rule_text_box(p, series, s);
+            if (!r) continue;
+            p.notes.push_back(*r);
+            p.note_texts.push_back(s.text);
+            sheet_.items.emplace_back(filled(rectangle(note_panel(*r)),
+                                             theme_.legend_background,
+                                             "rule-panel"));
+        }
+    }
+
+    /// The texts themselves, above all data: they hide none of it.
+    void draw_rule_texts(const Panel& p) {
+        const double em = theme_.label_size_pt * kMmPerPt;
+        for (std::size_t i = 0; i < p.notes.size(); ++i) {
+            text({p.notes[i].x, p.notes[i].y + kDescent * em},
+                 theme_.label_size_pt, p.note_texts[i], theme_.text,
+                 HAlign::Left, VAlign::Baseline, "rule-text");
+        }
+    }
+
+    /// Where the text of a reference line goes: beside the upper or right
+    /// end of the line, inside the panel and apart from the texts before
+    /// it. Upright lines have both sides in kTextRows rows from the top;
+    /// the others both sides at the right end, or left of another text. Of
+    /// these the one that covers least counts, then the one nearest to the
+    /// end of the line. None: no such place.
+    [[nodiscard]] std::optional<Rect> rule_text_box(
+        const Panel& p, const std::vector<Series>& series,
+        const Series& s) const {
+        const Rect& b = p.box;
+        const double t = s.horizontal ? p.y.place(s.y[0]) : p.x.place(s.x[0]);
+        if (!(t >= 0.0 && t <= 1.0)) return std::nullopt;
+        const double em = theme_.label_size_pt * kMmPerPt;
+        const double w = width(s.text, em);
+        const double row = capital(em) + kDescent * em, gap = 0.45 * em;
+        const double apart = 0.25 * em;  // from other texts
+        const double top = b.y + b.height, right = b.x + b.width;
+        if (w > b.width || row > b.height) return std::nullopt;
+
+        std::optional<Rect> best;
+        double least = 0.0;
+        // `away`: how far from the end of the line.
+        auto consider = [&](double x, double y, double away) {
+            const Rect r{x, y, w, row};
+            constexpr double kTiny = 1e-9;
+            if (x < b.x - kTiny || x + w > right + kTiny ||
+                y < b.y - kTiny || y + row > top + kTiny) {
+                return;
+            }
+            for (const Rect& n : p.notes) {
+                if (x < n.x + n.width + apart && n.x < x + w + apart &&
+                    y < n.y + n.height + apart && n.y < y + row + apart) {
+                    return;
                 }
-                k = static_cast<std::size_t>(-1);  // look at all again
             }
+            const double cost = covered(p, series, note_panel(r)) +
+                                0.25 * away;
+            if (!best || cost < least - 1e-6) {
+                best = r;
+                least = cost;
+            }
+        };
+        if (s.horizontal) {
+            const double y = b.y + t * b.height;
+            const double wide = s.line_width_pt.value_or(
+                                    theme_.line_width_pt) * kMmPerPt;
+            const double above = y + 0.5 * wide + 0.6 * gap;
+            const double below = y - 0.5 * wide - 0.6 * gap - row;
+            auto both = [&](double x) {
+                consider(x, above, right - gap - w - x);
+                // Above is the usual side.
+                consider(x, below, right - gap - w - x + 0.1 * em);
+            };
+            both(std::max(right - gap - w, b.x));
+            for (const Rect& n : p.notes) both(n.x - gap - w);
+            return best;
         }
-        p.notes.push_back(r);
-        sheet_.items.emplace_back(filled(rectangle(grown(r, 0.1 * em)),
-                                         theme_.legend_background,
-                                         "rule-panel"));
-        text({r.x, r.y + kDescent * em}, theme_.label_size_pt, s.text,
-             theme_.text, HAlign::Left, VAlign::Baseline, "rule-text");
+        const double x = b.x + t * b.width;
+        const double first = std::max(top - gap - row, b.y);
+        for (int k = 0; k < kTextRows; ++k) {
+            const double down = k * (row + 0.3 * em);
+            consider(x + gap, first - down, down);
+            consider(x - gap - w, first - down, down);
+        }
+        // No side has room for it: on the line.
+        const double on = std::clamp(x - 0.5 * w, b.x, right - w);
+        for (int k = 0; k < kTextRows && !best; ++k) {
+            const double down = k * (row + 0.3 * em);
+            consider(on, first - down, down);
+        }
+        return best;
     }
 
     void emit_line(const std::vector<Point>& points,
@@ -2302,14 +2393,16 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
         if (a.grid_shown()) lay.draw_grid(p, a.grid.value_or(false));
         lay.draw_bars(p, a.series);
+        lay.place_rule_texts(panels[i], a.series);
         for (std::size_t k = 0; k < a.series.size(); ++k) {
             const Series& s = a.series[k];
             if (s.kind == SeriesKind::Curve) {
                 lay.draw_series(p, s, p.colors[k]);
             } else if (s.kind == SeriesKind::Rule) {
-                lay.draw_rule(panels[i], a.series, k);
+                lay.draw_rule(p, s, p.colors[k]);
             }
         }
+        lay.draw_rule_texts(p);
         lay.draw_frame(p, a.x, a.y, a.title);
         if (p.bar) draw_bar(lay, p.box, *p.bar, *a.colorbar);
         if (a.legend) lay.draw_panel_legend(p, a.series, *a.legend);

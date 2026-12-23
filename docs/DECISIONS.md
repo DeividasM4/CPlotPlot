@@ -57,6 +57,7 @@
 | D-51 | 2026-12-23 | `Loc::Best` looks for any place free of lines with their width, points and bars, not only at nine places. Without one it stays inside, where it hides least, and hiding a peak counts most | It covered the peak a figure was about |
 | D-52 | 2026-12-23 | Where the usual steps leave fewer than two ticks, steps of 4, 3, 6, 8 and 1.5 are tried; a tick that stays alone has no needless decimals | A lone "0.000" says nothing about the scale |
 | D-53 | 2026-12-23 | A second cyclic colour map, `twilight`, with the limits and wrapping of `romaO`, which stays the one recommended for phase | Asked for by the owner; its light and dark show where phase is 0 and ±π also in grey. matplotlib's table has 510 colours, of which the middle one of each step is used |
+| D-54 | 2026-12-23 | Texts of reference lines never touch each other: both sides of the line, three rows from the top (`axhline()`: further left), clear of data and other lines if possible; one without a place is left out, the first calls choose first. Their background lies behind curves, lines stop at a text, and the text is on top | Texts of close lines ran into each other and into the lines, or off the panel. The owner accepted the change |
 
 ## Open (recommendation first)
 

@@ -397,3 +397,160 @@ TEST_CASE("axvline, axhline: place, limits, texts apart") {
     }
     check_tidy(s);
 }
+
+namespace {
+
+/// Every text of a reference line that is drawn is inside the panel and
+/// apart from the others; check_tidy() is for the rest of the page.
+void check_rule_texts(const Sheet& s) {
+    const Rect b = frame(s);
+    for (const TextItem& t : texts(s, "rule-text")) {
+        INFO(t.text);
+        const Rect r = bounds(t);
+        CHECK(r.x >= b.x - 1e-6);
+        CHECK(r.x + r.width <= b.x + b.width + 1e-6);
+        CHECK(r.y >= b.y - 1e-6);
+        CHECK(r.y + r.height <= b.y + b.height + 1e-6);
+    }
+    check_tidy(s);
+}
+
+/// A panel of a figure 120 mm wide with x from 0 to 100, without data, and
+/// upright lines with texts.
+Sheet marks(const std::vector<std::pair<double, std::string>>& all) {
+    Figure f({.width_mm = 120, .height_mm = 80});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.set_xlim(0, 100);
+    ax.set_ylim(0, 1);
+    for (const auto& [x, text] : all) ax.axvline(x, {.text = text});
+    return sheet(f);
+}
+
+}  // namespace
+
+TEST_CASE("axvline: texts of lines close to each other") {
+    // Far apart: all in the first row, right of their lines.
+    const Sheet wide = marks({{10, "a"}, {40, "b"}, {70, "c"}});
+    const Rect b = frame(wide);
+    const auto w = texts(wide, "rule-text");
+    REQUIRE(w.size() == 3);
+    const double em = themes::light().label_size_pt * kPt;
+    for (std::size_t i = 0; i < 3; ++i) {
+        const double x = b.x + b.width * (0.1 + 0.3 * double(i));
+        CHECK(w[i].at.x == doctest::Approx(x + 0.45 * em));
+        CHECK(w[i].at.y == doctest::Approx(w[0].at.y));
+    }
+
+    // Two at the same place: one on each side of it, in the same row.
+    const Sheet same = marks({{50, "3"}, {50, "IMA"}});
+    const auto two = texts(same, "rule-text");
+    REQUIRE(two.size() == 2);
+    const double middle = b.x + 0.5 * b.width;
+    CHECK(bounds(two[0]).x > middle);
+    CHECK(bounds(two[1]).x + bounds(two[1]).width < middle);
+    CHECK(two[0].at.y == two[1].at.y);
+    check_rule_texts(same);
+
+    // Six fit there, on two sides in three rows; the others are left out,
+    // the lines are not.
+    std::vector<std::pair<double, std::string>> many;
+    for (int i = 0; i < 9; ++i) many.emplace_back(50, "S" + std::to_string(i));
+    const Sheet full = marks(many);
+    const auto six = texts(full, "rule-text");
+    REQUIRE(six.size() == 6);
+    for (std::size_t i = 0; i < 6; ++i) CHECK(six[i].text == many[i].second);
+    CHECK(paths(full, "line").size() == 9);
+    check_rule_texts(full);
+    // The same input gives the same places.
+    CHECK(*write_svg(marks(many)) == *write_svg(full));
+
+    // Lines at the edges, and closer together than their texts are wide.
+    many.clear();
+    for (int i = 0; i <= 100; i += 4) {
+        many.emplace_back(i, "Mark " + std::to_string(i));
+    }
+    check_rule_texts(marks(many));
+
+    // A text without room on either side stands on its line; one wider
+    // than the panel is left out.
+    const Sheet on = marks({{50, std::string(34, 'x')}});
+    REQUIRE(texts(on, "rule-text").size() == 1);
+    CHECK(bounds(texts(on, "rule-text")[0]).x < middle);
+    check_rule_texts(on);
+    CHECK(texts(marks({{50, std::string(99, 'x')}}), "rule-text").empty());
+}
+
+TEST_CASE("axvline: the text keeps off the data and off other lines") {
+    Figure f({.width_mm = 120, .height_mm = 80});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.set_xlim(0, 100);
+    ax.set_ylim(0, 1);
+    // A second line right of the first: its text goes left.
+    ax.axvline(50, {.text = "first"});
+    ax.axvline(53);
+    // A curve through the first row: the text goes below it.
+    ax.plot(Values{70, 100}, Values{0.96, 0.96});
+    ax.axvline(85, {.text = "second"});
+    const Sheet s = sheet(f);
+    const Rect b = frame(s);
+    const auto t = texts(s, "rule-text");
+    REQUIRE(t.size() == 2);
+    CHECK(bounds(t[0]).x + bounds(t[0]).width < b.x + 0.5 * b.width);
+    CHECK(bounds(t[1]).y + bounds(t[1]).height < b.y + 0.96 * b.height);
+    // The text is drawn after the data, what is behind it before.
+    std::size_t last_line = 0, first_text = 0, last_panel = 0;
+    std::size_t first_line = s.items.size();
+    for (std::size_t i = 0; i < s.items.size(); ++i) {
+        const std::string tag =
+            std::visit([](const auto& item) { return item.tag; }, s.items[i]);
+        if (tag == "line") last_line = i;
+        if (tag == "line") first_line = std::min(first_line, i);
+        if (tag == "rule-panel") last_panel = i;
+        if (tag == "rule-text" && first_text == 0) first_text = i;
+    }
+    CHECK(last_panel < first_line);
+    CHECK(last_line < first_text);
+
+    // A line stops at the text of another one; the dashes go on as if it
+    // did not.
+    Figure g({.width_mm = 120, .height_mm = 80});
+    Axes& bx = g.subplot(1, 1, 0);
+    bx.set_xlim(0, 100);
+    bx.set_ylim(0, 1);
+    bx.axvline(50, {.dash = Dash::dashed(), .text = std::string(34, 'x')});
+    const Sheet q = sheet(g);
+    const auto parts = paths(q, "line");
+    REQUIRE(parts.size() == 2);
+    const Rect r = bounds(texts(q, "rule-text").at(0)), c = frame(q);
+    const double em = 0.1 * themes::light().label_size_pt * kPt;
+    CHECK(parts[0].current().y == doctest::Approx(c.y));
+    CHECK(parts[0].start.y == doctest::Approx(r.y - em));
+    CHECK(parts[1].start.y == doctest::Approx(c.y + c.height));
+    CHECK(parts[1].current().y == doctest::Approx(r.y + r.height + em));
+    double period = 0.0;
+    for (const double d : parts[0].stroke->dash_mm) period += d;
+    const double before = c.y + c.height - parts[0].start.y;
+    CHECK(parts[1].stroke->dash_offset_mm == 0.0);
+    CHECK(parts[0].stroke->dash_offset_mm ==
+          doctest::Approx(before - period * std::floor(before / period)));
+}
+
+TEST_CASE("axhline: texts of lines close to each other") {
+    Figure f({.width_mm = 120, .height_mm = 80});
+    Axes& ax = f.subplot(1, 1, 0);
+    ax.set_xlim(0, 1);
+    ax.set_ylim(0, 100);
+    for (const double y : {0.0, 50.0, 50.0, 50.0, 51.0, 100.0}) {
+        ax.axhline(y, {.text = "limit"});
+    }
+    const Sheet s = sheet(f);
+    const Rect b = frame(s);
+    const auto t = texts(s, "rule-text");
+    REQUIRE(t.size() == 6);
+    // At the right end above, below, and then left of these.
+    const double middle = b.y + 0.5 * b.height;
+    CHECK(t[1].at.x == doctest::Approx(t[2].at.x));
+    CHECK((t[1].at.y > middle) != (t[2].at.y > middle));
+    CHECK(t[3].at.x < t[1].at.x);
+    check_rule_texts(s);
+}
