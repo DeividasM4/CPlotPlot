@@ -4,6 +4,7 @@
 
 #include <cplotplot/figure.hpp>
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -106,6 +107,26 @@ struct PolarPlot {
     std::optional<LegendOptions> legend;
 };
 
+/// One call of plot_surface().
+struct SurfacePlot {
+    std::vector<double> x, y, z;
+    int rows{0}, columns{0};
+    bool grid{false};  ///< x per column and y per row, not per point.
+    SurfaceOptions options;
+};
+
+/// What Axes3D stores.
+struct SpacePlot {
+    Cell cell;
+    std::vector<SurfacePlot> surfaces;
+    std::optional<ColorbarOptions> colorbar;
+    View view;
+    std::array<double, 3> aspect{1.0, 1.0, 0.55};
+    std::array<AxisSettings, 3> axes;  ///< x, y, z.
+    std::string title;
+    bool grid{true};
+};
+
 struct Figure::Data {
     FigureOptions options;
     int rows{0}, columns{0};  ///< 0: no panel yet.
@@ -113,6 +134,7 @@ struct Figure::Data {
     GridOptions share;
     std::vector<std::unique_ptr<Axes>> axes;
     std::vector<std::unique_ptr<PolarAxes>> polar;
+    std::vector<std::unique_ptr<Axes3D>> space;
     std::vector<std::pair<Cell, std::vector<Readout>>> readouts;
     std::optional<FigureLegendOptions> legend;
 };

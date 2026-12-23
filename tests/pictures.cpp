@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -219,6 +220,13 @@ std::vector<double> grid_values(int rows, int columns, const auto& f) {
                           2.0 * j / (rows - 1) - 1.0));
         }
     }
+    return v;
+}
+
+/// n values from -1 to 1.
+std::vector<double> line_values(int n) {
+    std::vector<double> v;
+    for (int i = 0; i < n; ++i) v.push_back(2.0 * i / (n - 1) - 1.0);
     return v;
 }
 
@@ -611,6 +619,178 @@ Figure polar_sizes() {
     return fig;
 }
 
+/// A saddle and a peak from eight directions.
+Figure surface_views() {
+    Figure fig({.width_mm = 240, .height_mm = 200});
+    const int n = 41;
+    const auto x = line_values(n);
+    const auto saddle = grid_values(n, n, [](double a, double b) {
+        return a * a - b * b;
+    });
+    const auto peak = grid_values(n, n, [](double a, double b) {
+        return std::exp(-8.0 * (a * a + b * b));
+    });
+    for (int i = 0; i < 16; ++i) {
+        Axes3D& ax = fig.axes3d(4, 4, i);
+        const int azimuth = -60 + 45 * (i % 8);
+        ax.plot_surface(x, x, i < 8 ? saddle : peak);
+        ax.view_init({.azimuth_deg = static_cast<double>(azimuth)});
+        ax.set_title(std::string(i < 8 ? "Saddle, " : "Peak, ") +
+                     (azimuth < 0 ? "−" : "") +
+                     std::to_string(std::abs(azimuth)) + "°");
+        ax.set_xlabel("x");
+        ax.set_ylabel("y");
+    }
+    return fig;
+}
+
+/// What a surface can show besides its height.
+Figure surface_kinds(const Theme& theme) {
+    Figure fig({.width_mm = 240, .height_mm = 130, .theme = theme});
+    const int n = 61;
+    const auto x = line_values(n);
+    const auto wave = grid_values(n, n, [](double a, double b) {
+        return std::sin(5.0 * a) * std::cos(4.0 * b) + 0.3 * a;
+    });
+    const auto spot = grid_values(n, n, [](double a, double b) {
+        return std::exp(-4.0 * (a * a + b * b));
+    });
+    auto panel = [&](int i, const char* title) -> Axes3D& {
+        Axes3D& ax = fig.axes3d(2, 3, i);
+        ax.set_title(title);
+        ax.set_xlabel("x (mm)");
+        ax.set_ylabel("y (mm)");
+        return ax;
+    };
+    Axes3D& bar = panel(0, "Colour bar");
+    bar.plot_surface(x, x, spot, {.cmap = Colormap::Turbo});
+    bar.colorbar({.label = "Irradiance (W/mm²)"});
+    Axes3D& phase = panel(1, "Colour from other values");
+    phase.plot_surface(x, x, spot,
+                       {.cmap = Colormap::RomaO,
+                        .color_values = grid_values(
+                            n, n, [](double a, double b) {
+                                return std::remainder(
+                                    9.0 * (a * a + b * b),
+                                    6.283185307179586);
+                            })});
+    phase.colorbar({.label = "Phase (rad)"});
+    Axes3D& lines = panel(2, "Mesh lines");
+    lines.plot_surface(x, x, wave,
+                       {.cmap = Colormap::Balance,
+                        .line_color = Color{0, 0, 0, 90},
+                        .max_cells = 30});
+    Axes3D& cut = panel(3, "Cut at the limits");
+    cut.plot_surface(x, x, wave);
+    cut.set_zlim(-0.6, 0.6);
+    cut.set_xlim(-0.8, 0.8);
+    Axes3D& hole = panel(4, "Values missing");
+    hole.plot_surface(x, x, grid_values(n, n, [](double a, double b) {
+        const double r = std::hypot(a, b);
+        return r > 1.0 || r < 0.3 ? std::nan("") : a * a - b * b;
+    }));
+    Axes3D& two = panel(5, "Two surfaces, no perspective");
+    two.plot_surface(x, x, spot);
+    std::vector<double> above;
+    for (const double v : wave) above.push_back(1.8 + 0.2 * v);
+    two.plot_surface(x, x, above, {.cmap = Colormap::Turbo});
+    two.view_init({.elevation_deg = 15, .azimuth_deg = -50,
+                   .projection = Projection::Orthographic});
+    return fig;
+}
+
+/// The same surface from below, from above, along an axis, and small.
+Figure surface_angles() {
+    Figure fig({.width_mm = 240, .height_mm = 125});
+    const int n = 41;
+    const auto x = line_values(n);
+    const auto z = grid_values(n, n, [](double a, double b) {
+        return 25.0 * (a * a - b * b + 0.4 * a);
+    });
+    const std::vector<std::pair<std::string, View>> views{
+        {"From below", {-25, -60}}, {"Level", {0, -60}},
+        {"Along y", {30, -90}},     {"Along x", {30, 0}},
+        {"Steep", {70, -60}},       {"From above", {90, -90}},
+        {"Behind", {30, 120}},
+        {"No perspective", {35, -45, Projection::Orthographic}}};
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        Axes3D& ax = fig.axes3d(2, 4, static_cast<int>(i));
+        ax.plot_surface(x, x, z);
+        ax.view_init(views[i].second);
+        ax.set_title(views[i].first);
+        ax.set_xlabel("Width x (mm)");
+        ax.set_ylabel("Depth y (mm)");
+        ax.set_zlabel("Height (µm)");
+    }
+    return fig;
+}
+
+/// Surfaces that break naive layouts, one per panel.
+Figure hard_surfaces() {
+    using V = std::vector<double>;
+    Figure fig({.width_mm = 240, .height_mm = 170});
+    int next = 0;
+    auto panel = [&](const char* title) -> Axes3D& {
+        Axes3D& ax = fig.axes3d(3, 4, next++);
+        ax.set_title(title);
+        return ax;
+    };
+    const auto x = line_values(41);
+    const auto saddle = grid_values(41, 41, [](double a, double b) {
+        return a * a - b * b;
+    });
+    panel("No data");
+    panel("One cell").plot_surface(V{0, 1}, V{0, 1}, V{0, 1, 2, 0});
+    panel("Constant").plot_surface(x, x, V(41 * 41, 7.0));
+    V huge;
+    for (const double v : saddle) huge.push_back(5e9 + 2e6 * v);
+    Axes3D& big = panel("Huge offset");
+    big.plot_surface(x, x, huge);
+    big.set_zlabel("Power (W)");
+    // A sphere, with two heights over each point.
+    V sx, sy, sz;
+    for (int i = 0; i <= 30; ++i) {
+        for (int j = 0; j <= 60; ++j) {
+            const double p = 3.141592653589793 * i / 30;
+            const double t = 3.141592653589793 * j / 30;
+            sx.push_back(std::sin(p) * std::cos(t));
+            sy.push_back(std::sin(p) * std::sin(t));
+            sz.push_back(std::cos(p));
+        }
+    }
+    Axes3D& ball = panel("Sphere");
+    ball.plot_surface(sx, sy, sz, 31, 61);
+    ball.set_box_aspect(1, 1, 1);
+    Axes3D& flat = panel("Flat box");
+    flat.plot_surface(x, x, saddle);
+    flat.set_box_aspect(3, 1, 0.3);
+    Axes3D& tall = panel("Tall box");
+    tall.plot_surface(x, x, saddle);
+    tall.set_box_aspect(1, 1, 4);
+    Axes3D& turned = panel("Axes turned round");
+    turned.plot_surface(x, x, saddle);
+    turned.set_xlim(1, -1);
+    turned.set_zlim(1, -1);
+    Axes3D& names = panel("Own ticks");
+    names.plot_surface(x, x, saddle);
+    names.set_xticks({-1, 0, 1}, {"left", "middle", "right"});
+    names.set_yticks({-1, 0, 1}, {"front", "centre", "back"});
+    names.set_zticks({});
+    Axes3D& many = panel("1000 x 1000 values");
+    const auto m = line_values(1000);
+    many.plot_surface(m, m, grid_values(1000, 1000, [](double a, double b) {
+        return std::cos(12.0 * std::hypot(a, b));
+    }));
+    Axes3D& crossing = panel("Known limit: crossing");
+    crossing.plot_surface(x, x, saddle);
+    crossing.plot_surface(x, x, V(41 * 41, 0.0), {.cmap = Colormap::Turbo});
+    Axes3D& jumps = panel("A step");
+    jumps.plot_surface(x, x, grid_values(41, 41, [](double a, double b) {
+        return a + b > 0.0 ? 1.0 : 0.0;
+    }));
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -643,7 +823,10 @@ int main(int argc, char** argv) {
           {"hard_images.png", hard_images},
           {"legends.png", legends},
           {"hard_bars.png", hard_bars},
-          {"polar_sizes.png", polar_sizes}}) {
+          {"polar_sizes.png", polar_sizes},
+          {"surface_views.png", surface_views},
+          {"surface_angles.png", surface_angles},
+          {"hard_surfaces.png", hard_surfaces}}) {
         const auto saved = fig().save(out / name, {.dpi = 180});
         if (saved) continue;
         std::fprintf(stderr, "%s\n", saved.error().message.c_str());
@@ -653,23 +836,20 @@ int main(int argc, char** argv) {
         const Theme theme = dark ? themes::dark() : themes::light();
         const std::string end = dark ? "_dark" : "_light";
         for (const char* ending : {".png", ".pdf", ".svg"}) {
-            const auto a = images(theme).save(out / ("images" + end + ending));
-            const auto b =
-                colorbars(theme).save(out / ("colorbars" + end + ending));
-            const auto c =
-                bar_kinds(theme).save(out / ("bar_kinds" + end + ending));
-            const auto d =
-                histograms(theme).save(out / ("histograms" + end + ending));
-            const auto e =
-                polar_kinds(theme).save(out / ("polar_kinds" + end + ending));
-            if (a && b && c && d && e) continue;
-            std::fprintf(stderr, "%s\n",
-                         (!a   ? a.error()
-                          : !b ? b.error()
-                          : !c ? c.error()
-                          : !d ? d.error()
-                               : e.error()).message.c_str());
-            return 1;
+            for (const auto& [name, draw] :
+                 {std::pair<const char*, Figure (*)(const Theme&)>{
+                      "images", images},
+                  {"colorbars", colorbars},
+                  {"bar_kinds", bar_kinds},
+                  {"histograms", histograms},
+                  {"polar_kinds", polar_kinds},
+                  {"surface_kinds", surface_kinds}}) {
+                const auto saved = draw(theme).save(out / (name + end +
+                                                           ending));
+                if (saved) continue;
+                std::fprintf(stderr, "%s\n", saved.error().message.c_str());
+                return 1;
+            }
         }
     }
     return 0;

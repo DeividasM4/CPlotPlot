@@ -35,7 +35,8 @@ add_library(cplotplot STATIC
     src/glyph_outline.cpp src/histogram.cpp
     src/layout.cpp src/pdf.cpp src/png.cpp src/polar.cpp
     src/raster.cpp src/sheet.cpp
-    src/show.cpp src/stored_image.cpp src/svg.cpp src/theme.cpp
+    src/show.cpp src/space.cpp src/stored_image.cpp src/surface.cpp
+    src/svg.cpp src/theme.cpp
     src/ticks.cpp src/writer_common.cpp ${_font_cpp})
 add_library(CPlotPlot::cplotplot ALIAS cplotplot)
 target_compile_features(cplotplot PUBLIC cxx_std_20)

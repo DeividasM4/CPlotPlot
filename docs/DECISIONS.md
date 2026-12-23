@@ -40,6 +40,11 @@
 | D-34 | 2026-12-22 | Round panels are a class of their own, `PolarAxes`; data in radians, ticks in degrees | What a round panel cannot do does not compile |
 | D-35 | 2026-12-22 | The outer circle of a polar plot is a round value, without a margin. Approved by the owner from the rendered figure | Looks cleaner; the reference has two circles close together. A line along the circle reaches over it by half its width; `set_rlim()` gives it room |
 | D-36 | 2026-12-22 | Ring numbers are drawn over the data; `set_rlabels_above(false)` puts them behind | The owner likes the default and asked for the switch |
+| D-37 | 2026-12-22 | 3D panels are a class of their own, `Axes3D`, made by `fig.axes3d()` | As for round panels, D-34 |
+| D-38 | 2026-12-22 | The colour of a surface shows a value and nothing else: no light or shadow, one colour per cell, opaque | Shading would falsify the values that the colour bar shows |
+| D-39 | 2026-12-22 | Default view 30° up and -60° round with weak perspective, box 1 : 1 : 0.55; orthographic on request | The view of the reference figure, familiar from matplotlib |
+| D-40 | 2026-12-22 | At most 120 x 120 cells per surface, by taking every k-th row and column; `max_cells` changes it. Limits come from all data | Keeps an SVG near 2 MB. A spike between the rows taken can be missed |
+| D-41 | 2026-12-22 | Every cell has a 0.15 mm outline in its own colour | Viewers show the background between cells otherwise |
 
 ## Open (recommendation first)
 

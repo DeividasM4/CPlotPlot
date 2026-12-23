@@ -2,7 +2,8 @@
 /// @file
 /// Private: automatic limits of an axis. Not installed.
 
-#include <cplotplot/figure.hpp>
+#include "figure_data.hpp"
+#include "ticks.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,25 @@ inline std::pair<double, double> automatic_limits(const Range& r,
     if (r.high - r.low <= 1e-12 * top) extra = top > 0.0 ? 0.05 * top : 0.5;
     const double limit = 0.4 * std::numeric_limits<double>::max();
     return {std::max(r.low - extra, -limit), std::min(r.high + extra, limit)};
+}
+
+
+/// The ticks the user placed that lie inside the limits.
+inline Ticks own_ticks(const AxisSettings& s, double low, double high) {
+    Ticks all = ticks_at(*s.ticks);
+    if (!s.tick_labels.empty()) {
+        all.labels = s.tick_labels;
+        all.note.clear();
+    }
+    Ticks out;
+    out.note = all.note;
+    const double slack = 1e-9 * high - 1e-9 * low;
+    for (std::size_t i = 0; i < all.at.size(); ++i) {
+        if (all.at[i] < low - slack || all.at[i] > high + slack) continue;
+        out.at.push_back(all.at[i]);
+        out.labels.push_back(all.labels[i]);
+    }
+    return out;
 }
 
 }  // namespace cplotplot::detail

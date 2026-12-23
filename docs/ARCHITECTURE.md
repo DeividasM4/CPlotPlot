@@ -32,6 +32,8 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
 | `histogram.hpp` | Counting values in bins, also without a figure |
 | `src/layout.*`, `src/ticks.*`, `src/curve.*` | Layout: margins, tick values and labels, leaving out points that cannot be seen (private) |
 | `src/bars.*`, `src/polar.*` | Where bars stand; the layout of round panels (private) |
+| `src/space.*`, `src/surface.*` | The layout of 3D panels; the view, cutting and drawing order of surfaces (private) |
+| `src/colorbar.*`, `src/limits.hpp` | Colour bars and automatic limits, shared by flat and 3D panels (private) |
 | `src/drawing.hpp` | What all layouts share: text sizes, markers, legends (private) |
 | `sheet.hpp` | The display list: paths, images, one-line texts and repeated markers, with colour, opacity, dashes and clipping |
 | `font.hpp` | TrueType metrics reader, the built-in DejaVu Sans, UTF-8 checks |
@@ -61,6 +63,13 @@ types were copied from Akymon on 2026-12-22 and are independent from then on
   edge to the last bin.
 - Renderers clip to rectangles only; the layout cuts polar curves at the
   circle itself.
+- Surfaces are drawn cell by cell from back to front, so renderers need no
+  depth. One surface with a single height per point is ordered by position
+  on the floor, on a rectangular grid by row and column, which is exact.
+  Several surfaces, or one that folds over, are ordered by distance, which
+  can be wrong where they cross or nearly touch.
+- A surface with more than 120 cells in a direction is thinned to every
+  k-th row or column; limits and colours still cover all values.
 - Panels form one grid per figure, with spans and size ratios. A panel that
   shares an axis with an equal-scaled one gets its exact width or height;
   the figure keeps its size, and what is left over becomes margin.

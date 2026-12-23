@@ -407,6 +407,129 @@ private:
     std::unique_ptr<PolarPlot> plot_;
 };
 
+/// How a 3D panel is seen.
+enum class Projection : std::uint8_t {
+    Perspective,   ///< From a distance of about five times the box.
+    Orthographic,  ///< From far away: parallel edges stay parallel.
+};
+
+/// The direction from which a 3D panel is seen.
+struct View {
+    double elevation_deg{30.0};  ///< Above the x-y plane, -90 to 90.
+    /// Turn around the z axis: 0 looks from +x, 90 from +y.
+    double azimuth_deg{-60.0};
+    Projection projection{Projection::Perspective};  ///< With depth or not.
+};
+
+/// Options of Axes3D::plot_surface().
+struct SurfaceOptions {
+    std::optional<Colormap> cmap{};  ///< Default: the theme's.
+    ColorScale scale{};              ///< Limits and scaling of the colours.
+    /// Values that set the colours, as many as z; empty: z itself. Where
+    /// one is not finite, the surface has a hole.
+    std::vector<double> color_values{};
+    /// Lines along the edges of the drawn cells. Default: none.
+    std::optional<Color> line_color{};
+    double line_width_pt{0.4};  ///< Width of these lines.
+    /// Most cells drawn in each direction. Larger data are thinned: every
+    /// second, third or further row and column is used. Limits of axes and
+    /// colours come from all data.
+    int max_cells{120};
+};
+
+struct SpacePlot;
+
+/// A 3D panel. Made by Figure::axes3d(); the reference stays valid as long
+/// as the figure, also when the figure is moved. Its box is drawn as large
+/// as fits with all labels.
+class Axes3D {
+public:
+    Axes3D(const Axes3D&) = delete;
+    Axes3D& operator=(const Axes3D&) = delete;
+    ~Axes3D();
+
+    /// Draw a surface over a rectangular grid. Colours show the value, one
+    /// for each cell between four points, without light or shadow. Where a
+    /// value is not finite, the surface has a hole. Surfaces that cut
+    /// through each other can be drawn in the wrong order.
+    /// @param x       One value per column, rising or falling.
+    /// @param y       One value per row, rising or falling.
+    /// @param z       Heights, row by row; as many as x times y.
+    /// @param options Colours, lines and number of cells.
+    void plot_surface(std::span<const double> x, std::span<const double> y,
+                      std::span<const double> z,
+                      const SurfaceOptions& options = {});
+    /// Draw a surface through points in rows and columns with any x and y,
+    /// for example rings and spokes.
+    /// @param x       Row by row; rows times columns of them.
+    /// @param y       As many as @p x.
+    /// @param z       As many as @p x.
+    /// @param rows    Number of rows, >= 2.
+    /// @param columns Number of columns, >= 2.
+    /// @param options Colours, lines and number of cells.
+    void plot_surface(std::span<const double> x, std::span<const double> y,
+                      std::span<const double> z, int rows, int columns,
+                      const SurfaceOptions& options = {});
+    /// Add a colour bar at the right, for the last surface.
+    /// @param options Label and ticks.
+    void colorbar(const ColorbarOptions& options = {});
+
+    /// Set the direction from which the box is seen. An axis that points at
+    /// the viewer has no numbers.
+    /// @param view Angles and projection.
+    void view_init(const View& view);
+    /// Set the shape of the box. Default: 1 : 1 : 0.55.
+    /// @param x Length of the x side, > 0; only the ratios count.
+    /// @param y Length of the y side, > 0.
+    /// @param z Height, > 0.
+    void set_box_aspect(double x, double y, double z);
+    /// Set the limits of the x axis; first > last turns it round. Surfaces
+    /// are cut at the limits.
+    /// @param first Value at one end.
+    /// @param last  Value at the other end.
+    void set_xlim(double first, double last);
+    /// Set the limits of the y axis; see set_xlim().
+    /// @param first Value at one end.
+    /// @param last  Value at the other end.
+    void set_ylim(double first, double last);
+    /// Set the limits of the z axis; see set_xlim().
+    /// @param first Value at the bottom.
+    /// @param last  Value at the top.
+    void set_zlim(double first, double last);
+    /// Place the ticks of the x axis yourself.
+    /// @param values Where; empty: no ticks. Those outside the limits are
+    ///               not drawn.
+    /// @param labels Their texts, as many as values; empty: the numbers.
+    void set_xticks(std::vector<double> values,
+                    std::vector<std::string> labels = {});
+    /// Place the ticks of the y axis yourself; see set_xticks().
+    /// @param values Where.
+    /// @param labels Their texts, or empty.
+    void set_yticks(std::vector<double> values,
+                    std::vector<std::string> labels = {});
+    /// Place the ticks of the z axis yourself; see set_xticks().
+    /// @param values Where.
+    /// @param labels Their texts, or empty.
+    void set_zticks(std::vector<double> values,
+                    std::vector<std::string> labels = {});
+    /// Label of the x axis. @param text One line of text.
+    void set_xlabel(std::string text);
+    /// Label of the y axis. @param text One line of text.
+    void set_ylabel(std::string text);
+    /// Label of the z axis, written along it. @param text One line of text.
+    void set_zlabel(std::string text);
+    /// Title above the panel. @param text One line of text.
+    void set_title(std::string text);
+    /// Show or hide the grid on the walls. @param visible Default: true.
+    void grid(bool visible);
+
+private:
+    friend class Figure;
+    friend struct FigureLayout;
+    Axes3D();
+    std::unique_ptr<SpacePlot> plot_;
+};
+
 /// The panels made by Figure::subplots(). A small handle: copy it freely,
 /// it stays valid as long as the figure.
 class AxesGrid {
@@ -530,6 +653,18 @@ public:
     /// @param cell The place.
     /// @return The panel.
     PolarAxes& polar(const Cell& cell);
+    /// The 3D panel at a place in a grid of equal panels; made on the first
+    /// call. All kinds of panels share the grid of the figure.
+    /// @param rows    Rows of the grid.
+    /// @param columns Columns of the grid.
+    /// @param index   Place, row by row from the top left, from 0.
+    /// @return The panel.
+    Axes3D& axes3d(int rows, int columns, int index);
+    /// The 3D panel in cells of the grid set by gridspec(); made on the
+    /// first call.
+    /// @param cell The place.
+    /// @return The panel.
+    Axes3D& axes3d(const Cell& cell);
     /// Write results into a free cell of the grid.
     /// @param cell   The place.
     /// @param values Names and values, from the top.

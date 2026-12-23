@@ -11,6 +11,7 @@
 #include "figure_data.hpp"
 #include "limits.hpp"
 #include "polar.hpp"
+#include "space.hpp"
 #include "ticks.hpp"
 
 #include <algorithm>
@@ -91,21 +92,7 @@ public:
         const double low = std::min(a.first, a.last);
         const double high = std::max(a.first, a.last);
         if (s.ticks) {
-            detail::Ticks all = detail::ticks_at(*s.ticks);
-            if (!s.tick_labels.empty()) {
-                all.labels = s.tick_labels;
-                all.note.clear();
-            }
-            a.ticks = {};
-            a.ticks.note = all.note;
-            const double slack = 1e-9 * high - 1e-9 * low;
-            for (std::size_t i = 0; i < all.at.size(); ++i) {
-                if (all.at[i] < low - slack || all.at[i] > high + slack) {
-                    continue;
-                }
-                a.ticks.at.push_back(all.at[i]);
-                a.ticks.labels.push_back(all.labels[i]);
-            }
+            a.ticks = own_ticks(s, low, high);
             return;
         }
         const double em = theme_.tick_size_pt * kMmPerPt;
@@ -978,6 +965,74 @@ Expected<void> check_series(const Series& s, std::size_t index,
     return {};
 }
 
+Expected<void> check_axis(const AxisSettings& axis, const std::string& at) {
+    if (Expected<void> ok =
+            check_text(axis.label, FontWeight::Regular, at); !ok) {
+        return ok;
+    }
+    for (const std::string& s : axis.tick_labels) {
+        if (Expected<void> ok =
+                check_text(s, FontWeight::Regular, at); !ok) {
+            return ok;
+        }
+    }
+    if (axis.limits) {
+        const auto [u, v] = *axis.limits;
+        if (!std::isfinite(u) || !std::isfinite(v) || u == v ||
+            !std::isfinite(v - u)) {
+            return invalid(at + ": limits must be two different "
+                                "finite numbers");
+        }
+        if (std::abs(v - u) <=
+            1e-12 * std::max(std::abs(u), std::abs(v))) {
+            return invalid(at + ": limits are too close together");
+        }
+        if (axis.scale == Scale::Log && !(u > 0.0 && v > 0.0)) {
+            return invalid(at + ": limits of a log axis must be > 0");
+        }
+    }
+    if (axis.ticks) {
+        if (!axis.tick_labels.empty() &&
+            axis.tick_labels.size() != axis.ticks->size()) {
+            return invalid(at + ": as many tick labels as ticks are "
+                                "needed");
+        }
+        for (const double v : *axis.ticks) {
+            if (!std::isfinite(v)) {
+                return invalid(at + ": a tick is not a finite number");
+            }
+        }
+    }
+    return {};
+}
+
+Expected<void> check_colorbar(const ColorbarOptions& c,
+                              const std::string& at) {
+    if (Expected<void> ok = check_text(c.label, FontWeight::Regular,
+                                       at); !ok) {
+        return ok;
+    }
+    for (const std::string& s : c.tick_labels) {
+        if (Expected<void> ok = check_text(s, FontWeight::Regular,
+                                           at); !ok) {
+            return ok;
+        }
+    }
+    const std::vector<double> ticks =
+        c.ticks.value_or(std::vector<double>{});
+    if (!c.tick_labels.empty() &&
+        c.tick_labels.size() != ticks.size()) {
+        return invalid(at + ": as many tick labels as ticks are "
+                            "needed");
+    }
+    for (const double v : ticks) {
+        if (!std::isfinite(v)) {
+            return invalid(at + ": a tick is not a finite number");
+        }
+    }
+    return {};
+}
+
 }  // namespace
 
 Expected<Sheet> FigureLayout::run(const Figure& figure) {
@@ -1010,6 +1065,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     std::vector<Cell> cells;
     for (const auto& a : f.axes) cells.push_back(a->data_->cell);
     for (const auto& a : f.polar) cells.push_back(a->plot_->cell);
+    for (const auto& a : f.space) cells.push_back(a->plot_->cell);
     for (const auto& [cell, values] : f.readouts) cells.push_back(cell);
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const Cell& c = cells[i];
@@ -1090,43 +1146,9 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
         for (const auto& [axis, name] :
              {std::pair{&a.x, "x axis"}, std::pair{&a.y, "y axis"}}) {
-            const std::string at = where + ", " + name;
-            if (Expected<void> ok =
-                    check_text(axis->label, FontWeight::Regular, at); !ok) {
+            if (Expected<void> ok = check_axis(*axis, where + ", " + name);
+                !ok) {
                 return unexpected(ok.error());
-            }
-            for (const std::string& s : axis->tick_labels) {
-                if (Expected<void> ok =
-                        check_text(s, FontWeight::Regular, at); !ok) {
-                    return unexpected(ok.error());
-                }
-            }
-            if (axis->limits) {
-                const auto [u, v] = *axis->limits;
-                if (!std::isfinite(u) || !std::isfinite(v) || u == v ||
-                    !std::isfinite(v - u)) {
-                    return invalid(at + ": limits must be two different "
-                                        "finite numbers");
-                }
-                if (std::abs(v - u) <=
-                    1e-12 * std::max(std::abs(u), std::abs(v))) {
-                    return invalid(at + ": limits are too close together");
-                }
-                if (axis->scale == Scale::Log && !(u > 0.0 && v > 0.0)) {
-                    return invalid(at + ": limits of a log axis must be > 0");
-                }
-            }
-            if (axis->ticks) {
-                if (!axis->tick_labels.empty() &&
-                    axis->tick_labels.size() != axis->ticks->size()) {
-                    return invalid(at + ": as many tick labels as ticks are "
-                                        "needed");
-                }
-                for (const double v : *axis->ticks) {
-                    if (!std::isfinite(v)) {
-                        return invalid(at + ": a tick is not a finite number");
-                    }
-                }
             }
         }
         for (std::size_t i = 0; i < a.series.size(); ++i) {
@@ -1192,27 +1214,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             if (a.images.empty()) {
                 return invalid(at + ": the panel has no image");
             }
-            if (Expected<void> ok = check_text(c.label, FontWeight::Regular,
-                                               at); !ok) {
+            if (Expected<void> ok = check_colorbar(c, at); !ok) {
                 return unexpected(ok.error());
-            }
-            for (const std::string& s : c.tick_labels) {
-                if (Expected<void> ok = check_text(s, FontWeight::Regular,
-                                                   at); !ok) {
-                    return unexpected(ok.error());
-                }
-            }
-            const std::vector<double> ticks =
-                c.ticks.value_or(std::vector<double>{});
-            if (!c.tick_labels.empty() &&
-                c.tick_labels.size() != ticks.size()) {
-                return invalid(at + ": as many tick labels as ticks are "
-                                    "needed");
-            }
-            for (const double v : ticks) {
-                if (!std::isfinite(v)) {
-                    return invalid(at + ": a tick is not a finite number");
-                }
             }
         }
         if (a.legend) {
@@ -1257,6 +1260,31 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         if (a.legend) {
             if (Expected<void> ok = check_entries(a.legend->entries, where);
                 !ok) {
+                return unexpected(ok.error());
+            }
+        }
+    }
+    for (const auto& axes : f.space) {
+        const SpacePlot& a = *axes->plot_;
+        const std::string where = panel_name(a);
+        if (Expected<void> ok = check_text(a.title, FontWeight::Bold,
+                                           "panel " + number(a) + ", title");
+            !ok) {
+            return unexpected(ok.error());
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            const std::string at =
+                where + ", " + static_cast<char>('x' + i) + " axis";
+            if (Expected<void> ok = check_axis(a.axes[i], at); !ok) {
+                return unexpected(ok.error());
+            }
+        }
+        if (a.colorbar) {
+            const std::string at = where + ", colour bar";
+            if (a.surfaces.empty()) {
+                return invalid(at + ": the panel has no surface");
+            }
+            if (Expected<void> ok = check_colorbar(*a.colorbar, at); !ok) {
                 return unexpected(ok.error());
             }
         }
@@ -1495,6 +1523,17 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
     }
 
+    std::vector<SpaceLayout> space;
+    for (const auto& axes : f.space) {
+        auto made = SpaceLayout::make(*axes->plot_, lay);
+        if (!made) {
+            return unexpected(Error{made.error().code,
+                                    panel_name(*axes->plot_) + ", " +
+                                        made.error().message});
+        }
+        space.push_back(std::move(*made));
+    }
+
     // 3. The legend below the panels takes its height from the page.
     const double edge = theme.edge_pad_pt * kMmPerPt;
     LegendBox below;
@@ -1558,7 +1597,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
     for (const auto& [cell, values] : f.readouts) {
         readout_boxes.push_back(cell_box(cell));
     }
-    const bool empty = n == 0 && polar.empty() && f.readouts.empty();
+    const bool empty =
+        n == 0 && polar.empty() && space.empty() && f.readouts.empty();
     for (int round = 0; round < 5 && !empty; ++round) {
         for (Tracks* t : {&columns, &rows}) {
             std::ranges::fill(t->before, 0.0);
@@ -1602,6 +1642,9 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
             columns.need_after(c.column, c.column_span, m.right);
             rows.need_before(c.row, m.top);
             rows.need_after(c.row, c.row_span, m.bottom);
+        }
+        for (std::size_t i = 0; i < space.size(); ++i) {
+            rows.need_before(f.space[i]->plot_->cell.row, space[i].top());
         }
         for (std::size_t i = 0; i < f.readouts.size(); ++i) {
             const auto& [cell, values] = f.readouts[i];
@@ -1687,6 +1730,14 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         }
     }
 
+    for (std::size_t i = 0; i < space.size(); ++i) {
+        if (!space[i].place(cell_box(f.space[i]->plot_->cell))) {
+            return invalid(panel_name(*f.space[i]->plot_) +
+                           ": the panel is too small for its labels; make "
+                           "the figure larger or the text smaller");
+        }
+    }
+
     // 5. Draw, from the back to the front.
     for (std::size_t i = 0; i < n; ++i) {
         const Axes::Data& a = *f.axes[i]->data_;
@@ -1710,6 +1761,7 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         if (a.legend) lay.draw_panel_legend(p, a.series, *a.legend);
     }
     for (PolarLayout& p : polar) p.draw();
+    for (SpaceLayout& p : space) p.draw();
     for (std::size_t i = 0; i < f.readouts.size(); ++i) {
         const Rect& b = readout_boxes[i];
         lay.draw_readout(f.readouts[i].second, {b.x, b.y + b.height});

@@ -41,6 +41,10 @@ matplotlib, the script, and the two style files with every colour and size.
   ways. Names that do not fit are turned by 45°, then by 90°.
 - Polar plots: at most four rings, the outer circle at a round value, ring
   numbers where they cover least data.
+- Surfaces: a box of thin grid lines on the walls behind the data, axes on
+  its outer edges, opaque cells without mesh lines, no light or shadow.
+  Numbers stay upright; long labels run along their axis, short ones such
+  as "x" stay upright. Numbers give way before labels do in small panels.
 - Read-outs: a small grey name above a large bold value.
 - Text never below 7 pt at the figure's final size.
 
