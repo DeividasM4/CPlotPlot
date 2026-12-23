@@ -9,6 +9,13 @@
 
 namespace cplotplot::detail {
 
+/// Whether positions wrap round, for phase.
+/// @param map The colour map.
+/// @return True for the cyclic ones.
+[[nodiscard]] constexpr bool cyclic(Colormap map) noexcept {
+    return map == Colormap::RomaO || map == Colormap::Twilight;
+}
+
 /// A colour map with its limits filled in. ColorScale describes the rules.
 class ColorMapper {
 public:

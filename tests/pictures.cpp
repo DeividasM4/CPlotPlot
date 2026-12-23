@@ -1064,6 +1064,129 @@ Figure many_names(const Theme& theme) {
     return fig;
 }
 
+/// A legend beside the panel that is higher than the page in one column.
+Figure tall_legend(const Theme& theme) {
+    Figure fig({.width_mm = 150, .height_mm = 66, .theme = theme});
+    Axes& ax = fig.subplot(1, 1, 0);
+    const auto x = line_values(50);
+    for (int k = 0; k < 16; ++k) {
+        std::vector<double> y;
+        for (const double v : x) y.push_back(std::sin(3.0 * v + 0.2 * k));
+        ax.plot(x, y, {.label = "Run " + std::to_string(k + 1)});
+    }
+    ax.legend({.loc = Loc::OutsideRight});
+    return fig;
+}
+
+/// Large numbers on short axes: two or three ticks, never a lone 0.000.
+Figure narrow_ticks(const Theme& theme) {
+    Theme large = theme;
+    large.tick_size_pt = 14;
+    Figure fig({.width_mm = 190, .height_mm = 60, .theme = large});
+    int panel = 0;
+    for (const auto& [low, high] :
+         {std::pair{-0.047, 0.047}, {1.12, 1.88}, {-0.9, 0.9}}) {
+        Axes& ax = fig.subplot(1, 3, panel++);
+        ax.set_xlim(low, high);
+        ax.plot(std::vector{low, high}, std::vector{low, high});
+    }
+    return fig;
+}
+
+/// Panels with equal scaling in the middle of wide cells: the title of the
+/// figure stands above the leftmost one.
+Figure title_above_equal(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 60, .theme = theme});
+    AxesGrid g = fig.subplots(1, 2);
+    for (std::size_t k = 0; k < 2; ++k) {
+        g[k].plot(std::vector{0.0, 1.0}, std::vector{0.0, 1.0});
+        g[k].set_aspect(Aspect::Equal);
+        g[k].set_title(k == 0 ? "First" : "Second");
+    }
+    fig.suptitle("Two square panels");
+    return fig;
+}
+
+/// Where the automatic legend goes when no corner is free.
+Figure legend_places(const Theme& theme) {
+    Figure fig({.width_mm = 170, .height_mm = 120, .theme = theme});
+    const auto t = line_values(401);
+    auto curve = [&](Axes& ax, const char* name, const auto& f) {
+        std::vector<double> y;
+        for (const double v : t) y.push_back(f(v));
+        ax.plot(t, y, {.label = name});
+    };
+    auto bell = [](double v, double at, double width) {
+        const double q = (v - at) / width;
+        return std::exp(-0.5 * q * q);
+    };
+    Axes& a = fig.subplot(2, 2, 0);
+    curve(a, "Middle", [&](double v) { return bell(v, 0.2, 0.3); });
+    curve(a, "Sides", [&](double v) {
+        return bell(v, -0.95, 0.1) + bell(v, 0.95, 0.1);
+    });
+    a.legend();
+    a.set_title("Free only between the peaks");
+    Axes& b = fig.subplot(2, 2, 1);
+    curve(b, "Peak", [&](double v) { return bell(v, 0.0, 0.05); });
+    curve(b, "Noise", [&](double v) {
+        return std::abs(v) < 0.3 ? std::nan("")
+                                 : 0.5 + 0.5 * std::sin(160.0 * v);
+    });
+    b.legend();
+    b.set_title("Nothing free: not on the peak");
+    Axes& c = fig.subplot(2, 2, 2);
+    c.plot(std::vector{0.0, 1.0, 2.0}, std::vector{0.0, 1.0, 0.0},
+           {.label = "Three points"});
+    c.legend();
+    c.set_title("Few points");
+    Axes& d = fig.subplot(2, 2, 3);
+    curve(d, "Cosine", [](double v) { return std::cos(9.0 * v); });
+    curve(d, "Sine", [](double v) { return std::sin(9.0 * v); });
+    d.legend();
+    d.set_title("Waves");
+    return fig;
+}
+
+/// Equal scaling in a grid with an empty cell and the legend below.
+Figure grid_with_gap(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 110, .theme = theme});
+    for (int k = 0; k < 3; ++k) {
+        Axes& ax = fig.subplot(2, 2, k);
+        ax.plot(std::vector{-1.0, 1.0}, std::vector{-1.0, 1.0},
+                {.label = "Up"});
+        ax.plot(std::vector{-1.0, 1.0}, std::vector{1.0, -1.0},
+                {.label = "Down"});
+        ax.set_aspect(Aspect::Equal);
+        ax.set_title("Panel " + std::to_string(k + 1));
+        ax.set_xlabel("x (mm)");
+        ax.set_ylabel("y (mm)");
+    }
+    fig.legend();
+    fig.suptitle("Three of four cells");
+    return fig;
+}
+
+/// The two cyclic maps on the same phase.
+Figure cyclic_maps(const Theme& theme) {
+    Figure fig({.width_mm = 160, .height_mm = 70, .theme = theme});
+    int panel = 0;
+    const auto phase = grid_values(201, 201, [](double a, double b) {
+        return 9.0 * (a * a + b * b) + std::atan2(b, a);
+    });
+    for (const auto& [name, map] :
+         {std::pair{"romaO", Colormap::RomaO},
+          std::pair{"twilight", Colormap::Twilight}}) {
+        Axes& ax = fig.subplot(1, 2, panel++);
+        ax.imshow(phase, 201, 201, {.cmap = map,
+                                    .extent = Extent{-1, 1, -1, 1},
+                                    .origin = Origin::Lower});
+        ax.colorbar({.label = "Phase (rad)"});
+        ax.set_title(name);
+    }
+    return fig;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1123,7 +1246,13 @@ int main(int argc, char** argv) {
                   {"hollow_markers", hollow_markers},
                   {"meshes", meshes},
                   {"large_meshes", large_meshes},
-                  {"many_names", many_names}}) {
+                  {"many_names", many_names},
+                  {"tall_legend", tall_legend},
+                  {"narrow_ticks", narrow_ticks},
+                  {"title_above_equal", title_above_equal},
+                  {"legend_places", legend_places},
+                  {"grid_with_gap", grid_with_gap},
+                  {"cyclic_maps", cyclic_maps}}) {
                 const auto saved = draw(theme).save(out / (name + end +
                                                            ending));
                 if (saved) continue;

@@ -34,7 +34,7 @@ matplotlib, the script, and the two style files with every colour and size.
 - Title bold, left-aligned; tick labels smaller and greyer than the labels.
 - Lines of 1.5 pt with round joins. A second property (dash, marker shape)
   goes with colour where curves or points overlap.
-- Legend inside where it covers least data, on a nearly opaque background
+- Legend inside where it covers no data, or least and no peak, on a nearly opaque background
   without a border; below the figure when several panels share it.
 - Bars that stand together fill 0.8 of the space and have a thin gap
   between them. A line in the frame's colour marks zero when bars go both
@@ -70,6 +70,6 @@ cross-sections sharing its axes, and a read-out in the free corner.
   blindness, and every colour has at least 3 : 1 contrast with the
   background.
 - Colour maps: `viridis` by default, `balance` (diverging) for signed data,
-  `romaO` (cyclic) for phase. `turbo` is available for beam images, where it
+  `romaO` or `twilight` (cyclic) for phase. `turbo` is available for beam images, where it
   shows faint rings better; its colours are not evenly spaced.
 - Text has at least 4.5 : 1 contrast with its background.

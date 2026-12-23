@@ -21,6 +21,9 @@ enum class Colormap : std::uint8_t {
     Turbo,    ///< Rainbow: shows faint detail, not evenly spaced.
     Balance,  ///< Diverging, for signed data: blue, light grey, red.
     RomaO,    ///< Cyclic, for phase: the last colour meets the first.
+    /// Cyclic, too: nearly white at both ends, nearly black in the middle,
+    /// through blue below it and red above.
+    Twilight,
 };
 
 /// How a value moves along the colour map between the two limits.
@@ -37,7 +40,7 @@ enum class Scaling : std::uint8_t {
 ///   at or below zero are not counted.
 /// - Balance: minus and plus the largest absolute value, so zero has the
 ///   middle colour. If one limit is given, the other is its negative.
-/// - RomaO: -pi and pi. If one limit is given, the other is 2 pi away.
+/// - RomaO, Twilight: -pi and pi. If one limit is given, the other is 2 pi away.
 struct ColorScale {
     std::optional<double> vmin{};       ///< Value at position 0.
     std::optional<double> vmax{};       ///< Value at position 1.
@@ -50,14 +53,14 @@ struct ColorScale {
 /// The colour at one position of a map.
 /// @param map The colour map.
 /// @param t   Position. Outside 0 to 1 the end colour is used; RomaO
-///            wraps round instead.
+///            and Twilight wrap round instead.
 /// @return The colour, opaque; transparent when @p t is not finite.
 [[nodiscard]] Color sample(Colormap map, double t) noexcept;
 
 /// One colour for each value.
 ///
-/// Values outside the limits get the end colours; for RomaO they wrap
-/// round, because phase repeats. With Log, a value at or below zero counts
+/// Values outside the limits get the end colours; for RomaO and Twilight
+/// they wrap round, because phase repeats. With Log, a value at or below zero counts
 /// as below the limits. If both limits are automatic and all values are
 /// equal, Viridis and Turbo give the middle colour. Values that are not
 /// finite are transparent.

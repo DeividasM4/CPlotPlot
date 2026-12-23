@@ -53,6 +53,10 @@
 | D-47 | 2026-12-23 | `pcolormesh()`: x and y per column and row (centres or edges), or per value for slanted grids. Free scaling, y runs up, limits end at the cells | matplotlib's name and habits. Approved by the owner |
 | D-48 | 2026-12-23 | Uneven and slanted cells are stored as one image, never as shapes: exact where the edges have a common raster of at most 2048 steps, else with pixels of 0.04 mm, at most 4096 per side | No gaps between cells in any viewer, also with opacity, and small files: 257 x 257 slanted cells over a full 150 x 120 mm page take 1.2 MB as SVG and 0.8 MB as PDF (2.7 and 1.7 MB for pure noise) instead of an estimated 8 MB as SVG shapes. Approved by the owner |
 | D-49 | 2026-12-23 | Own tick texts that would touch below a panel are turned like names of bars, by 45 or 90 degrees, and left out where even that is too tight | They were drawn over each other, against SPEC ("never overlap"). Approved by the owner |
+| D-50 | 2026-12-23 | A legend beside or inside a panel that would be too high gets more columns; one that still does not fit is an error, as is one wider than the page or the panel it stands in | It was cut off without a word. Asked for by the owner's first real use |
+| D-51 | 2026-12-23 | `Loc::Best` looks for any place free of lines with their width, points and bars, not only at nine places. Without one it stays inside, where it hides least, and hiding a peak counts most | It covered the peak a figure was about |
+| D-52 | 2026-12-23 | Where the usual steps leave fewer than two ticks, steps of 4, 3, 6, 8 and 1.5 are tried; a tick that stays alone has no needless decimals | A lone "0.000" says nothing about the scale |
+| D-53 | 2026-12-23 | A second cyclic colour map, `twilight`, with the limits and wrapping of `romaO`, which stays the one recommended for phase | Asked for by the owner; its light and dark show where phase is 0 and ±π also in grey. matplotlib's table has 510 colours, of which the middle one of each step is used |
 
 ## Open (recommendation first)
 

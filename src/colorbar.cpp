@@ -26,7 +26,7 @@ void make_bar_ticks(Bar& b, const ColorbarOptions& s, const Theme& theme,
     const double low = b.mapper.lower(), high = b.mapper.upper();
     const double em = theme.tick_size_pt * kMmPerPt;
     const bool turn =
-        b.map == Colormap::RomaO && !b.scale.vmin && !b.scale.vmax &&
+        cyclic(b.map) && !b.scale.vmin && !b.scale.vmax &&
         b.scale.scaling != Scaling::Log;
     if (s.ticks) {
         const Ticks all = ticks_at(*s.ticks);
