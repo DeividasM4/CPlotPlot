@@ -6,6 +6,7 @@
 | `dejavu/DejaVuSans-Bold.ttf` | 2.37, unmodified | as above | Compiled into the library; drawn in SVG and PNG |
 | `miniz/` | see `miniz/VERSION.txt` | MIT, `miniz/LICENSE` | Compiled into the library; compresses PNG files |
 | `colormaps/viridis.txt` | [BIDS/colormap](https://github.com/BIDS/colormap), `colormaps.py` | CC0, `colormaps/LICENSE-viridis.txt` | Compiled into the library |
+| `colormaps/inferno.txt` | From the same file as `viridis.txt` | CC0, `colormaps/LICENSE-viridis.txt` | Compiled into the library |
 | `colormaps/turbo.txt` | As in matplotlib 3.11.2; by Google, 2019 | Apache 2.0, `colormaps/LICENSE-turbo.txt` | Compiled into the library |
 | `colormaps/balance.txt` | cmocean 4.0.3, unmodified | MIT, `colormaps/LICENSE-balance.txt` | Compiled into the library |
 | `colormaps/romaO.txt` | cmcrameri 2.0.2 (Scientific colour maps 9.0), unmodified | MIT, `colormaps/LICENSE-romaO.txt` | Compiled into the library |
@@ -23,4 +24,4 @@ The colour tables hold red, green and blue from 0 to 1. The library stores
 them rounded to 8 bits (`src/colormap_tables.hpp`). Turbo is
 "Copyright 2019 Google LLC", SPDX-License-Identifier: Apache-2.0. A program
 that ships CPlotPlot also ships the licence files of `turbo`, `balance`,
-`romaO` and `twilight`; `viridis` has no conditions.
+`romaO` and `twilight`; `viridis` and `inferno` have no conditions.

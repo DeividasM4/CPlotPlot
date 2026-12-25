@@ -22,8 +22,8 @@ in other C++ projects.
 ## Figure features
 - Subplots and gridspec: row and column spans, size ratios, shared axes.
 - Linear and logarithmic scales.
-- Colour maps `viridis`, `turbo`, `balance` for signed data, and `romaO` and
-  `twilight` for phase.
+- Colour maps `viridis`, `turbo`, `inferno`, `balance` for signed data, and
+  `romaO` and `twilight` for phase.
 - Labels, titles, legends and colour bars that never overlap by default.
 - Superscripts, subscripts, Greek letters and common symbols in text.
 - A title above all panels and a note below them, broken into lines.

@@ -18,6 +18,7 @@ const detail::ColorTable& table(Colormap map) noexcept {
     case Colormap::Balance: return detail::kBalance;
     case Colormap::RomaO: return detail::kRomaO;
     case Colormap::Twilight: return detail::kTwilight;
+    case Colormap::Inferno: return detail::kInferno;
     case Colormap::Viridis: break;
     }
     return detail::kViridis;
