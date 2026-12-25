@@ -112,8 +112,8 @@ ax.set_zlabel("Height (µm)");
 ax.colorbar({.label = "Height (µm)"});
 ```
 
-Colour maps are `Viridis`, `Turbo`, `Balance` for signed data, and the cyclic
-`RomaO` and `Twilight` for phase.
+Colour maps are `Viridis`, `Turbo`, `Inferno`, `Balance` for signed data,
+and the cyclic `RomaO` and `Twilight` for phase.
 
 `.color_values` colours the surface by other values than its height, such
 as phase on irradiance. Surfaces that cut through each other can be drawn

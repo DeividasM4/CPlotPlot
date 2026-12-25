@@ -24,6 +24,7 @@ enum class Colormap : std::uint8_t {
     /// Cyclic, too: nearly white at both ends, nearly black in the middle,
     /// through blue below it and red above.
     Twilight,
+    Inferno,  ///< Evenly spaced like Viridis, from black to pale yellow.
 };
 
 /// How a value moves along the colour map between the two limits.
@@ -36,8 +37,8 @@ enum class Scaling : std::uint8_t {
 /// How map_colors() turns values into positions in a colour map.
 ///
 /// A limit left empty is chosen as follows, from the finite values only:
-/// - Viridis, Turbo: the smallest and the largest value. With Log, values
-///   at or below zero are not counted.
+/// - Viridis, Turbo, Inferno: the smallest and the largest value. With Log,
+///   values at or below zero are not counted.
 /// - Balance: minus and plus the largest absolute value, so zero has the
 ///   middle colour. If one limit is given, the other is its negative.
 /// - RomaO, Twilight: -pi and pi. If one limit is given, the other is 2 pi away.
@@ -62,8 +63,8 @@ struct ColorScale {
 /// Values outside the limits get the end colours; for RomaO and Twilight
 /// they wrap round, because phase repeats. With Log, a value at or below zero counts
 /// as below the limits. If both limits are automatic and all values are
-/// equal, Viridis and Turbo give the middle colour. Values that are not
-/// finite are transparent.
+/// equal, Viridis, Turbo and Inferno give the middle colour. Values that
+/// are not finite are transparent.
 /// @param values The values, in any order.
 /// @param map    The colour map.
 /// @param scale  Limits and scaling.
