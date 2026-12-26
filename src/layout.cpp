@@ -1372,6 +1372,31 @@ Expected<void> check_series(const Series& s, std::size_t index,
     return {};
 }
 
+/// The number of values and the opacity of an image.
+Expected<void> check_values(const ImagePlot& im, const std::string& at) {
+    if (im.rows < 1 || im.columns < 1 || im.rows > kMaxImageSide ||
+        im.columns > kMaxImageSide ||
+        std::int64_t{im.rows} * im.columns > kMaxImagePixels) {
+        return invalid(at + ": rows and columns must be between 1 "
+                            "and " + std::to_string(kMaxImageSide) +
+                       ", with at most 2^28 values");
+    }
+    if (im.values.size() != static_cast<std::size_t>(im.rows) *
+                                static_cast<std::size_t>(im.columns)) {
+        return invalid(at + ": " + std::to_string(im.rows) +
+                       " rows of " + std::to_string(im.columns) +
+                       " need " +
+                       std::to_string(std::int64_t{im.rows} *
+                                      im.columns) +
+                       " values, there are " +
+                       std::to_string(im.values.size()));
+    }
+    if (!(im.options.opacity >= 0.0 && im.options.opacity <= 1.0)) {
+        return invalid(at + ": opacity must be between 0 and 1");
+    }
+    return {};
+}
+
 /// The sizes of the lists of pcolormesh().
 Expected<void> check_mesh(const ImagePlot& im, const std::string& at) {
     const auto rows = static_cast<std::size_t>(im.rows);
@@ -1615,25 +1640,8 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         for (std::size_t i = 0; i < a.images.size(); ++i) {
             const ImagePlot& im = a.images[i];
             const std::string at = where + ", image " + std::to_string(i + 1);
-            if (im.rows < 1 || im.columns < 1 || im.rows > kMaxImageSide ||
-                im.columns > kMaxImageSide ||
-                std::int64_t{im.rows} * im.columns > kMaxImagePixels) {
-                return invalid(at + ": rows and columns must be between 1 "
-                                    "and " + std::to_string(kMaxImageSide) +
-                               ", with at most 2^28 values");
-            }
-            if (im.values.size() != static_cast<std::size_t>(im.rows) *
-                                        static_cast<std::size_t>(im.columns)) {
-                return invalid(at + ": " + std::to_string(im.rows) +
-                               " rows of " + std::to_string(im.columns) +
-                               " need " +
-                               std::to_string(std::int64_t{im.rows} *
-                                              im.columns) +
-                               " values, there are " +
-                               std::to_string(im.values.size()));
-            }
-            if (!(im.options.opacity >= 0.0 && im.options.opacity <= 1.0)) {
-                return invalid(at + ": opacity must be between 0 and 1");
+            if (Expected<void> ok = check_values(im, at); !ok) {
+                return unexpected(ok.error());
             }
             if (im.mesh) {
                 if (Expected<void> ok = check_mesh(im, at); !ok) {
@@ -1700,6 +1708,13 @@ Expected<Sheet> FigureLayout::run(const Figure& figure) {
         for (std::size_t i = 0; i < a.series.size(); ++i) {
             if (Expected<void> ok = check_series(a.series[i], i, where);
                 !ok) {
+                return unexpected(ok.error());
+            }
+        }
+        for (std::size_t i = 0; i < a.images.size(); ++i) {
+            const ImagePlot& im = a.images[i];
+            const std::string at = where + ", image " + std::to_string(i + 1);
+            if (Expected<void> ok = check_values(im, at); !ok) {
                 return unexpected(ok.error());
             }
         }

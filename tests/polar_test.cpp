@@ -266,3 +266,113 @@ TEST_CASE("polar: mistakes are named") {
     empty.polar(1, 1, 0).plot(Values{}, Values{});
     check_round(sheet(empty));
 }
+
+namespace {
+
+/// The only image of a sheet, and its pixel at a place of the panel: the
+/// page angle in degrees and the distance as a fraction of the radius.
+struct Dial {
+    Sheet sheet;
+    Disc disc;
+    ImageItem image;
+
+    explicit Dial(const Figure& f)
+        : sheet(sheet_tools::sheet(f)), disc(::disc(sheet)) {
+        const auto all = images(sheet, "image");
+        REQUIRE(all.size() == 1);
+        image = all[0];
+    }
+    [[nodiscard]] Color at(double degrees, double t) const {
+        const double a = degrees * kPi / 180.0;
+        const double x = disc.centre.x + t * disc.radius * std::cos(a);
+        const double y = disc.centre.y + t * disc.radius * std::sin(a);
+        const Image& p = image.pixels;
+        const Rect& b = image.box;
+        const int i = static_cast<int>((x - b.x) / b.width * p.width);
+        const int j = static_cast<int>((b.y + b.height - y) / b.height *
+                                       p.height);
+        const std::size_t k = 4 * (static_cast<std::size_t>(j) *
+                                       static_cast<std::size_t>(p.width) +
+                                   static_cast<std::size_t>(i));
+        return {p.rgba[k], p.rgba[k + 1], p.rgba[k + 2], p.rgba[k + 3]};
+    }
+};
+
+constexpr MeshOptions kEight{.cmap = Colormap::Viridis,
+                             .scale = {.vmin = 0.0, .vmax = 7.0}};
+
+/// The colour of a value from 0 to 7.
+Color shade(double v) {
+    const auto c = map_colors(Values{v}, Colormap::Viridis, kEight.scale);
+    REQUIRE(c.has_value());
+    return (*c)[0];
+}
+
+}  // namespace
+
+TEST_CASE("polar: cells lie between their angles and radii") {
+    // Four quarters, each with an inner and an outer cell.
+    const Values theta{0, kPi / 2, kPi, 1.5 * kPi, 2 * kPi};
+    const Values values{0, 1, 2, 3, 4, 5, 6, 7};
+    Figure f({.width_mm = 80, .height_mm = 80});
+    PolarAxes& ax = f.polar(1, 1, 0);
+    ax.pcolormesh(theta, Values{0, 1, 4}, values, kEight);
+    {
+        const Dial d(f);
+        for (int q = 0; q < 4; ++q) {
+            INFO(q);
+            for (const double a : {1.0, 45.0, 89.0}) {
+                CHECK(d.at(90 * q + a, 0.24) == shade(2 * q));
+                CHECK(d.at(90 * q + a, 0.26) == shade(2 * q + 1));
+                CHECK(d.at(90 * q + a, 0.99) == shade(2 * q + 1));
+            }
+        }
+        // Clear outside the circle, on which the image just fits.
+        CHECK(d.at(45, 1.01).a == 0);
+        CHECK(d.image.box.width == doctest::Approx(2 * d.disc.radius));
+        CHECK(paths(d.sheet, "ring").empty());
+        CHECK(paths(d.sheet, "spoke").empty());
+        check_round(d.sheet);
+    }
+    ax.grid(true);
+    CHECK_FALSE(paths(sheet(f), "ring").empty());
+    ax.set_theta_zero(ThetaZero::North);
+    ax.set_theta_direction(ThetaDirection::Clockwise);
+    ax.set_rlim(0, 2);
+    const Dial turned(f);
+    CHECK(turned.at(45, 0.4) == shade(0));   // from up to the right
+    CHECK(turned.at(45, 0.6) == shade(1));
+    CHECK(turned.at(-45, 0.4) == shade(2));  // to the right, then down
+    CHECK(turned.at(135, 0.4) == shade(6));
+}
+
+TEST_CASE("polar: cells from centres, falling, and not all the way round") {
+    Figure f({.width_mm = 80, .height_mm = 80});
+    // Edges at 1.5 and 0.5; at -30, 30 and 90 degrees.
+    f.polar(1, 1, 0).pcolormesh(Values{0, kPi / 3}, Values{2, 1},
+                                Values{7, 0, 3, kNan}, kEight);
+    const Dial d(f);
+    const auto r = [](double v) { return v / 2.5; };
+    CHECK(d.at(-29, r(2.0)) == shade(7));
+    CHECK(d.at(29, r(1.6)) == shade(7));
+    CHECK(d.at(0, r(1.4)) == shade(0));
+    CHECK(d.at(31, r(2.0)) == shade(3));
+    CHECK(d.at(60, r(1.0)).a == 0);   // not a number
+    CHECK(d.at(0, r(0.4)).a == 0);    // inside the first cell
+    CHECK(d.at(-31, r(2.0)).a == 0);  // before the first angle
+    CHECK(d.at(91, r(2.0)).a == 0);   // after the last one
+}
+
+TEST_CASE("polar: mistakes in cells are named") {
+    auto with = [](const Values& theta, const Values& r, const Values& v) {
+        Figure f;
+        f.polar(1, 1, 0).pcolormesh(theta, r, v);
+        return problem(f);
+    };
+    CHECK(with({0, 1}, {1, 2}, {1, 2, 3}).find("image 1") !=
+          std::string::npos);
+    CHECK(with({0, 0}, {1, 2}, {1, 2, 3, 4}).find("theta must rise") !=
+          std::string::npos);
+    CHECK(with({0, 1}, {1, kNan}, {1, 2, 3, 4}).find("r must be finite") !=
+          std::string::npos);
+}

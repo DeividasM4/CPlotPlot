@@ -261,6 +261,17 @@ void PolarAxes::scatter(std::span<const double> theta,
                         std::span<const double> r, const ScatterOptions& o) {
     plot_->series.push_back(points(theta, r, o));
 }
+void PolarAxes::pcolormesh(std::span<const double> theta,
+                           std::span<const double> r,
+                           std::span<const double> values,
+                           const MeshOptions& o) {
+    const bool edges = theta.size() > 1 && r.size() > 1 &&
+                       values.size() == (theta.size() - 1) * (r.size() - 1);
+    const std::size_t less = edges ? 1 : 0;
+    plot_->images.push_back(mesh(r, theta, values,
+                                 count(theta.size() - less),
+                                 count(r.size() - less), false, o));
+}
 void PolarAxes::set_rlim(double centre, double edge) {
     plot_->r.limits.emplace(centre, edge);
 }

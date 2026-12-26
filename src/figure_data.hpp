@@ -104,6 +104,7 @@ struct Axes::Data {
 struct PolarPlot {
     Cell cell;
     std::vector<Series> series;  ///< x: angles [rad], y: radii.
+    std::vector<ImagePlot> images;  ///< x: radii, y: angles [rad].
     AxisSettings r;
     std::optional<std::vector<double>> angles;  ///< [degrees]
     std::vector<std::string> angle_labels;
@@ -112,8 +113,12 @@ struct PolarPlot {
     ThetaZero zero{ThetaZero::East};
     ThetaDirection direction{ThetaDirection::CounterClockwise};
     std::string title;
-    bool grid{true};
+    std::optional<bool> grid;  ///< Empty: depends on the images.
     std::optional<LegendOptions> legend;
+
+    [[nodiscard]] bool grid_shown() const {
+        return grid.value_or(images.empty());
+    }
 };
 
 /// One call of plot_surface().

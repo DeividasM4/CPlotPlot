@@ -87,7 +87,7 @@ struct ImageOptions {
     double opacity{1.0};           ///< 0 to 1.
 };
 
-/// Options of Axes::pcolormesh().
+/// Options of Axes::pcolormesh() and PolarAxes::pcolormesh().
 struct MeshOptions {
     std::optional<Colormap> cmap{};  ///< Default: the theme's.
     ColorScale scale{};              ///< Limits and scaling of the colours.
@@ -442,6 +442,22 @@ public:
     /// @param options Look and label.
     void scatter(std::span<const double> theta, std::span<const double> r,
                  const ScatterOptions& options = {});
+    /// Show values over angle and radius as coloured cells, like
+    /// Axes::pcolormesh(). A value that is not finite is transparent. The
+    /// panel then has no rings and lines, and its limits end at the cells,
+    /// or at 0 in the centre. Where cells overlap after a full turn, the
+    /// first one is seen. The cells are stored as one image with pixels of
+    /// 0.04 mm (or 1/4096 of a circle wider than 164 mm); each takes the
+    /// colour of the cell at its middle.
+    /// @param theta   Centres of the cells [rad], or their edges, one more;
+    ///                rising or falling.
+    /// @param r       Centres of the cells, or edges if @p theta has edges;
+    ///                rising or falling.
+    /// @param values  The values, angle by angle: one per radius for each.
+    /// @param options Colours.
+    void pcolormesh(std::span<const double> theta, std::span<const double> r,
+                    std::span<const double> values,
+                    const MeshOptions& options = {});
 
     /// Set the limits of the radius. Default: from 0, or a round value
     /// below the data when some are negative, to a round value above them.
@@ -472,7 +488,8 @@ public:
     void set_theta_direction(ThetaDirection direction);
     /// Title above the panel. @param text One line of text.
     void set_title(std::string text);
-    /// Show or hide the rings and lines. @param visible Default: true.
+    /// Show or hide the rings and lines.
+    /// @param visible Default: true without cells of pcolormesh().
     void grid(bool visible);
     /// Add a legend; Loc::Best is below the panel.
     /// @param options Place, columns, entries.

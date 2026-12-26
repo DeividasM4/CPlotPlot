@@ -14,7 +14,7 @@ in other C++ projects.
 | 2D | `imshow` with colour bar | 2 |
 | 2D | `bar`, `hist` | 3 |
 | 2D | `pcolormesh`: images with uneven or slanted cells | 4 |
-| Polar | `plot` and `scatter` on polar axes | 3 |
+| Polar | `plot`, `scatter` and `pcolormesh` on polar axes | 3 |
 | 3D | `plot_surface` | 4 |
 | Building blocks | equal-aspect axes, own shapes, scale bar, shared scales | 2 to 5 |
 | Add-on | spot diagram and other optics plots | 5 |
@@ -22,8 +22,8 @@ in other C++ projects.
 ## Figure features
 - Subplots and gridspec: row and column spans, size ratios, shared axes.
 - Linear and logarithmic scales.
-- Colour maps `viridis`, `turbo`, `balance` for signed data, and `romaO` and
-  `twilight` for phase.
+- Colour maps `viridis`, `turbo`, `inferno`, `balance` for signed data, and
+  `romaO` and `twilight` for phase.
 - Labels, titles, legends and colour bars that never overlap by default.
 - Superscripts, subscripts, Greek letters and common symbols in text.
 - A title above all panels and a note below them, broken into lines.

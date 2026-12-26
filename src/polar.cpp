@@ -82,7 +82,33 @@ PolarLayout::PolarLayout(const PolarPlot& plot, Drawing& drawing)
     high_ = std::min(high, limit);
 }
 
-Expected<void> PolarLayout::check() const {
+/// Colours and edges of the cells, and the limits that they set.
+Expected<void> PolarLayout::make_cells() {
+    double low = std::numeric_limits<double>::infinity(), high = -low;
+    for (const ImagePlot& im : plot_.images) {
+        const std::string name =
+            "image " + std::to_string(cells_.size() + 1) + ": ";
+        auto mapper = ColorMapper::make(
+            im.values, im.options.cmap.value_or(theme_.colormap),
+            im.options.scale);
+        if (!mapper) return invalid(name + mapper.error().message);
+        auto cells = make_polar_mesh(im);
+        if (!cells) return invalid(name + cells.error().message);
+        mappers_.push_back(*mapper);
+        cells_.push_back(std::move(*cells));
+        // Cells around the radius 0 do not make it negative.
+        const double first = std::ranges::min(im.x);
+        low = std::min(low, first < 0.0 ? cells_.back().left : 0.0);
+        high = std::max(high, cells_.back().right);
+    }
+    if (plot_.images.empty()) return {};
+    low_ = low;
+    high_ = high;
+    return {};
+}
+
+Expected<void> PolarLayout::check() {
+    if (Expected<void> ok = make_cells(); !ok) return ok;
     const AxisSettings& r = plot_.r;
     if (r.limits) {
         const auto [a, b] = *r.limits;
@@ -168,6 +194,9 @@ void PolarLayout::ring_ticks(int intervals) {
         edge_ = plot_.r.limits->second;
         low = std::min(inner_, edge_);
         high = std::max(inner_, edge_);
+    } else if (!plot_.images.empty()) {
+        inner_ = low;
+        edge_ = high;
     } else {
         const Outward o = outward(low_, high_, intervals);
         if (o.steps > 0) {
@@ -556,11 +585,26 @@ void PolarLayout::draw_numbers() {
     }
 }
 
+void PolarLayout::draw_cells() {
+    const Dial dial{
+        .centre = centre_,
+        .radius = radius_,
+        .inner = inner_,
+        .edge = edge_,
+        .zero = 0.5 * std::numbers::pi * static_cast<double>(plot_.zero),
+        .clockwise = plot_.direction == ThetaDirection::Clockwise};
+    for (std::size_t i = 0; i < cells_.size(); ++i) {
+        drawing_.sheet_.items.emplace_back(
+            draw_polar_mesh(plot_.images[i], cells_[i], mappers_[i], dial));
+    }
+}
+
 void PolarLayout::draw() {
     std::vector<Item>& items = drawing_.sheet_.items;
     items.emplace_back(
         circle(centre_, radius_, std::nullopt, theme_.panel, "panel"));
-    if (plot_.grid) {
+    draw_cells();
+    if (plot_.grid_shown()) {
         const Stroke thin{.width_mm = theme_.grid_width_pt * kMmPerPt,
                           .color = theme_.grid};
         for (const double r : rings_.at) {

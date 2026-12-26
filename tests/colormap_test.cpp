@@ -82,10 +82,10 @@ void check_invalid(Colormap map, const ColorScale& scale) {
 }  // namespace
 
 TEST_CASE("every table equals the published one") {
-    const std::array<std::pair<const char*, Colormap>, 5> maps{{
+    const std::array<std::pair<const char*, Colormap>, 6> maps{{
         {"viridis", Colormap::Viridis}, {"turbo", Colormap::Turbo},
         {"balance", Colormap::Balance}, {"romaO", Colormap::RomaO},
-        {"twilight", Colormap::Twilight}}};
+        {"twilight", Colormap::Twilight}, {"inferno", Colormap::Inferno}}};
     for (const auto& [name, map] : maps) {
         CAPTURE(name);
         const std::vector<Color> want = published(name);
@@ -98,6 +98,9 @@ TEST_CASE("every table equals the published one") {
     // Known hexadecimal end colours of viridis: 440154 and FDE725.
     CHECK((sample(Colormap::Viridis, 0.0) == Color{0x44, 0x01, 0x54}));
     CHECK((sample(Colormap::Viridis, 1.0) == Color{0xfd, 0xe7, 0x25}));
+    // And of inferno: 000004 and FCFFA4.
+    CHECK((sample(Colormap::Inferno, 0.0) == Color{0x00, 0x00, 0x04}));
+    CHECK((sample(Colormap::Inferno, 1.0) == Color{0xfc, 0xff, 0xa4}));
 }
 
 TEST_CASE("sample outside 0 to 1") {
@@ -117,6 +120,7 @@ TEST_CASE("linear: automatic and given limits") {
     check("viridis", Colormap::Viridis, {10, 11, 12, 13, 14}, {},
           {0, 64, 128, 192, 255});
     check("turbo", Colormap::Turbo, {14, 10, 11}, {}, {255, 0, 64});
+    check("inferno", Colormap::Inferno, {14, 10, 11}, {}, {255, 0, 64});
     // Outside the limits: the end colours.
     check("viridis", Colormap::Viridis, {-1, 0, 1, 2, 3},
           {.vmin = 0.0, .vmax = 2.0}, {0, 0, 128, 255, 255});

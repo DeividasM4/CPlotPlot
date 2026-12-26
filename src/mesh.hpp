@@ -12,8 +12,8 @@
 ///   image when it is longer than that. A pixel on an edge gets the average
 ///   of the cells it covers, so the edge keeps its place, and cells narrower
 ///   than a pixel are not lost.
-/// - Slanted cells use the fine pixels in both directions; each takes the
-///   colour of the cell at its middle.
+/// - Slanted cells and those of a round panel use the fine pixels in both
+///   directions; each takes the colour of the cell at its middle.
 
 #include <cplotplot/colormap.hpp>
 #include <cplotplot/sheet.hpp>
@@ -62,5 +62,31 @@ struct CellGrid {
                                                  const CellGrid& mesh,
                                                  const ColorMapper& mapper,
                                                  const Rect& panel);
+
+/// Where the cells of a round panel go on the page.
+struct Dial {
+    Point centre;              ///< [mm]
+    double radius{0.0};        ///< Of the outer circle [mm].
+    double inner{0.0};         ///< Value at the centre.
+    double edge{1.0};          ///< Value at the outer circle.
+    double zero{0.0};          ///< Page angle of the angle 0 [rad].
+    bool clockwise{false};     ///< Which way angles grow.
+};
+
+/// Work out the edges of the cells of a round panel.
+/// @param image An image with radii as x and angles as y.
+/// @return The edges, or `figure.invalid`.
+[[nodiscard]] Expected<CellGrid> make_polar_mesh(const ImagePlot& image);
+
+/// Draw the cells of a round panel.
+/// @param image  The image.
+/// @param mesh   Its edges.
+/// @param mapper Values to colours.
+/// @param dial   The panel.
+/// @return The pixels at their place.
+[[nodiscard]] ImageItem draw_polar_mesh(const ImagePlot& image,
+                                        const CellGrid& mesh,
+                                        const ColorMapper& mapper,
+                                        const Dial& dial);
 
 }  // namespace cplotplot::detail

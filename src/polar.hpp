@@ -7,6 +7,7 @@
 
 #include "drawing.hpp"
 #include "figure_data.hpp"
+#include "mesh.hpp"
 #include "ticks.hpp"
 
 #include <optional>
@@ -23,9 +24,9 @@ public:
     /// @param drawing Where it is drawn; likewise.
     PolarLayout(const PolarPlot& plot, Drawing& drawing);
 
-    /// Check what is special to a round panel.
+    /// Check what is special to a round panel, and work out its cells.
     /// @return Success, or a message without the name of the panel.
-    [[nodiscard]] Expected<void> check() const;
+    [[nodiscard]] Expected<void> check();
     /// Choose rings and labels for the size set by place().
     void make_ticks();
     /// Room outside the square around the circle [mm].
@@ -68,6 +69,8 @@ private:
     [[nodiscard]] Point number_way() const;
     void ring_ticks(int intervals);
     void angle_ticks();
+    [[nodiscard]] Expected<void> make_cells();
+    void draw_cells();
     void draw_numbers();
     void draw_series(const Series& s, Color color);
 
@@ -75,6 +78,8 @@ private:
     Drawing& drawing_;
     const Theme& theme_;
     std::vector<Color> colors_;
+    std::vector<ColorMapper> mappers_;  ///< One per image.
+    std::vector<CellGrid> cells_;       ///< Likewise.
     double low_{0.0}, high_{1.0};    ///< Of the data.
     double inner_{0.0}, edge_{1.0};  ///< At the centre, at the circle.
     Ticks rings_;

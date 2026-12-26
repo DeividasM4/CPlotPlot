@@ -58,6 +58,7 @@
 | D-52 | 2026-12-23 | Where the usual steps leave fewer than two ticks, steps of 4, 3, 6, 8 and 1.5 are tried; a tick that stays alone has no needless decimals | A lone "0.000" says nothing about the scale |
 | D-53 | 2026-12-23 | A second cyclic colour map, `twilight`, with the limits and wrapping of `romaO`, which stays the one recommended for phase | Asked for by the owner; its light and dark show where phase is 0 and ±π also in grey. matplotlib's table has 510 colours, of which the middle one of each step is used |
 | D-54 | 2026-12-23 | Texts of reference lines never touch each other: both sides of the line, three rows from the top (`axhline()`: further left), clear of data and other lines if possible, but not left of its line where it would seem to belong to the line before; one without a place is left out, the first calls choose first. Their background lies behind curves, lines stop at a text, and the text is on top | Texts of close lines ran into each other and into the lines, or off the panel. The owner accepted the change |
+| D-55 | 2026-12-26 | `PolarAxes::pcolormesh()`: angles per row and radii per column (centres or edges), one image of 0.04 mm pixels with the colour of the cell at the middle of each; no rings and lines unless asked for, limits end at the cells. Proposed, not yet seen by the owner | The same names and habits as on straight axes; no gaps between cells in any viewer |
 
 ## Open (recommendation first)
 
