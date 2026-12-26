@@ -67,7 +67,7 @@ counts.hist(values);
 counts.axvline(limit, {.dash = Dash::dashed(), .text = "Limit"});
 
 PolarAxes& polar = fig.polar(1, 3, 2);
-polar.plot(theta, r);
+polar.plot(theta, r);  // or polar.pcolormesh(theta, r, values)
 ```
 
 A title for the whole figure, a note below it, and shaded bands. An infinite

@@ -8,7 +8,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <utility>
 
@@ -360,6 +362,25 @@ void fill(Image& im, const std::array<Point, 4>& corner, Color color) {
     }
 }
 
+int fine_pixels(double mm) {
+    return static_cast<int>(std::clamp(std::ceil(mm / kFinePixelMm), 1.0,
+                                       static_cast<double>(kMaxFinePixels)));
+}
+
+/// The cell between two edges in which @p v lies.
+std::optional<std::size_t> cell_at(const std::vector<double>& e, double v) {
+    const bool falling = e.back() < e.front();
+    const auto after = falling
+                           ? std::ranges::upper_bound(e, v, std::greater{})
+                           : std::ranges::upper_bound(e, v);
+    if (after == e.begin()) return std::nullopt;
+    if (after == e.end()) {
+        if (v != e.back()) return std::nullopt;
+        return e.size() - 2;
+    }
+    return static_cast<std::size_t>(after - e.begin()) - 1;
+}
+
 std::optional<ImageItem> slanted(const ImagePlot& image, const CellGrid& mesh,
                                  const std::vector<Color>& colors,
                                  const Rect& panel) {
@@ -368,14 +389,9 @@ std::optional<ImageItem> slanted(const ImagePlot& image, const CellGrid& mesh,
     const double left = std::max(x0, 0.0), right = std::min(x1, 1.0);
     const double low = std::max(y0, 0.0), high = std::min(y1, 1.0);
     if (!(left < right) || !(low < high)) return std::nullopt;
-    auto count = [](double mm) {
-        return static_cast<int>(std::clamp(
-            std::ceil(mm / kFinePixelMm), 1.0,
-            static_cast<double>(kMaxFinePixels)));
-    };
     ImageItem item;
-    item.pixels = blank(count((right - left) * panel.width),
-                        count((high - low) * panel.height));
+    item.pixels = blank(fine_pixels((right - left) * panel.width),
+                        fine_pixels((high - low) * panel.height));
     const double sx = item.pixels.width / (right - left);
     const double sy = item.pixels.height / (high - low);
     const auto wide = static_cast<std::size_t>(image.columns);
@@ -462,6 +478,55 @@ std::optional<ImageItem> draw_mesh(const ImagePlot& image, const CellGrid& mesh,
         item->clip = panel;
         item->tag = "image";
     }
+    return item;
+}
+
+Expected<CellGrid> make_polar_mesh(const ImagePlot& image) {
+    CellGrid m;
+    auto r = axis_edges(image.x, static_cast<std::size_t>(image.columns),
+                        Scale::Linear, "r", m.left, m.right);
+    if (!r) return unexpected(r.error());
+    auto theta = axis_edges(image.y, static_cast<std::size_t>(image.rows),
+                            Scale::Linear, "theta", m.bottom, m.top);
+    if (!theta) return unexpected(theta.error());
+    m.x = std::move(*r);
+    m.y = std::move(*theta);
+    return m;
+}
+
+ImageItem draw_polar_mesh(const ImagePlot& image, const CellGrid& mesh,
+                          const ColorMapper& mapper, const Dial& dial) {
+    constexpr double kTurn = 2.0 * std::numbers::pi;
+    const std::vector<Color> colors = cell_colors(image, mapper);
+    const int n = fine_pixels(2.0 * dial.radius);
+    const double middle = 0.5 * n;
+    const double sign = dial.clockwise ? -1.0 : 1.0;
+    ImageItem item;
+    item.pixels = blank(n, n);
+    for (int y = 0; y < n; ++y) {
+        for (int x = 0; x < n; ++x) {
+            const double dx = (x + 0.5 - middle) / middle;
+            const double dy = (middle - y - 0.5) / middle;
+            const double t = std::hypot(dx, dy);
+            if (t > 1.0) continue;
+            const auto column =
+                cell_at(mesh.x, dial.inner + t * (dial.edge - dial.inner));
+            if (!column) continue;
+            // The same angle in the first turn that the cells reach.
+            const double a = sign * (std::atan2(dy, dx) - dial.zero);
+            const auto row = cell_at(
+                mesh.y,
+                a + kTurn * std::ceil((mesh.bottom - a) / kTurn));
+            if (!row) continue;
+            put(item.pixels, x, y,
+                colors[*row * static_cast<std::size_t>(image.columns) +
+                       *column]);
+        }
+    }
+    spread(item.pixels);
+    item.box = {dial.centre.x - dial.radius, dial.centre.y - dial.radius,
+                2.0 * dial.radius, 2.0 * dial.radius};
+    item.tag = "image";
     return item;
 }
 

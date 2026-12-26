@@ -14,7 +14,7 @@ in other C++ projects.
 | 2D | `imshow` with colour bar | 2 |
 | 2D | `bar`, `hist` | 3 |
 | 2D | `pcolormesh`: images with uneven or slanted cells | 4 |
-| Polar | `plot` and `scatter` on polar axes | 3 |
+| Polar | `plot`, `scatter` and `pcolormesh` on polar axes | 3 |
 | 3D | `plot_surface` | 4 |
 | Building blocks | equal-aspect axes, own shapes, scale bar, shared scales | 2 to 5 |
 | Add-on | spot diagram and other optics plots | 5 |
